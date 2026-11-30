@@ -11,7 +11,8 @@
     "add-user": "node --env-file-if-exists=.env.local scripts/users.mjs add-user",
     "remove-user": "node --env-file-if-exists=.env.local scripts/users.mjs remove-user",
     "list-users": "node --env-file-if-exists=.env.local scripts/users.mjs list-users",
-    "import-data": "node --env-file-if-exists=.env.local scripts/import.mjs"
+    "import-data": "node --env-file-if-exists=.env.local scripts/import.mjs",
+    "copy-to-host": "node --env-file-if-exists=.env.local scripts/copy-to-pg.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
