@@ -297,7 +297,7 @@ const PRIO_ORDER = ['urgent', 'high', 'normal', 'low'];
 const SORTS = ['new', 'deadline', 'priority'];
 const workCrumb = () => isBoss() ? `<button data-act="nav" data-v="work">${t('work')}</button><span>/</span>` : '';
 function viewOrders() {
-  return `<nav class="crumbs anim" aria-label="breadcrumbs">${workCrumb()}<b>${t('orders')}</b></nav>
+  return `${isBoss() ? `<nav class="crumbs anim" aria-label="breadcrumbs">${workCrumb()}<b>${t('orders')}</b></nav>` : ''}
     <div class="page-head cat-head anim"><h1>${t('orders')}</h1>
       <div class="cat-head-tools">
         <div class="search">${icon('search')}<input class="input" id="q" placeholder="${t('search')}" value="${esc(S.q)}" autocomplete="off" aria-label="${t('search')}"></div>
@@ -584,7 +584,7 @@ function tasksListHtml() {
       return true;
     });
     if (!list.length) return '';
-    return `<div class="group-head anim" style="--i:${i++}">
+    return `<div class="group-head tg anim" style="--i:${i++}">
         <h3>${esc(o.title)}</h3><span class="num">#${o.number}</span>${prioBadge(o.priority)}
         ${o.deadline ? `<span class="badge ${isOverdue(o.deadline) ? 'overdue' : ''}" style="${isOverdue(o.deadline) ? '' : '--c:var(--muted)'}">${icon('calendar')}${fmtD(o.deadline)}</span>` : ''}
         <span class="line"></span>

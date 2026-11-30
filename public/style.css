@@ -239,8 +239,8 @@ p { margin: 0; }
 .oc-foot .danger { color: var(--danger); }
 @media (max-width: 1100px) { .order-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .catalog { grid-template-columns: 190px minmax(0, 1fr); gap: 24px; } }
 @media (max-width: 860px) {
-  .catalog { grid-template-columns: 1fr; gap: 14px; }
-  .cat-side { position: static; }
+  .catalog { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .cat-side { position: static; min-width: 0; }
   .cat-side h2 { display: none; }
   #prio-list { flex-direction: row; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
   .cat-link { flex-shrink: 0; height: 36px; border: 1px solid var(--border-2); border-radius: 18px; background: var(--surface); font-size: 13.5px; }
@@ -664,5 +664,52 @@ textarea.input { height: auto; min-height: 76px; padding: 8px 10px; resize: vert
   .action-item { padding: 14px 12px; gap: 10px; }
   .seg button { padding: 0 7px; }
   .landing-top .brand span:last-child { display: none; }
+}
+/* ================= Телефон: удобство касаний и порядок блоков ================= */
+@media (max-width: 860px) {
+  /* цели касания не меньше ~36–44px */
+  .seg button { height: 34px; padding: 0 10px; font-size: 13px; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .chip { height: 36px; padding: 0 12px; font-size: 14px; flex-shrink: 0; }
+  .btn { height: 42px; font-size: 14.5px; }
+  .btn-sm { height: 40px; padding: 0 14px; font-size: 14px; }
+  .btn-lg { height: 46px; }
+  .prio-pick { display: flex; width: 100%; }
+  .prio-pick button { flex: 1; height: 38px; padding: 0 6px; font-size: 13.5px; }
+  /* поля 16px: iPhone не приближает экран при вводе */
+  .input, select.input { height: 46px; font-size: 16px; }
+  textarea.input { font-size: 16px; }
+  .search input, .cat-head-tools .search input { height: 46px; }
+  .modal-foot { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .modal-foot .btn { flex: 1; height: 48px; }
+  /* кнопки действий: на всю ширину, отметка «Вы участвуете» отдельной строкой */
+  .a-btns .btn { flex: 1 1 0; min-width: 0; height: 46px; }
+  .a-btns > .badge { flex-basis: 100%; justify-content: center; height: 30px; }
+  .a-btns > span:empty { display: none; }
+  /* «Задания»: название заказа на всю строку, кнопка «Подробнее» справа */
+  .group-head.tg { flex-wrap: wrap; row-gap: 8px; }
+  .group-head.tg h3 { flex-basis: 100%; font-size: 15.5px; }
+  .group-head.tg .line { display: none; }
+  .group-head.tg .btn { margin-left: auto; }
+  /* страница заказа: фото → название → цвет/размер → кнопки → прогресс → шаги */
+  .po { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
+  .po-left, .po-right { display: contents; }
+  .po .pg, .po .pg-empty { order: 1; }
+  .po-tags { order: 2; margin-top: 4px; }
+  .po-title { order: 3; }
+  .po-sub { order: 4; }
+  .po .look { order: 5; margin-top: 4px; }
+  .po-btns { order: 6; }
+  .po-progress { order: 7; }
+  .po-strip { order: 8; }
+  .po-desc { order: 9; }
+  .po-steps { order: 10; }
+  .cat-sort { font-size: 15px; }
+}
+@media (max-width: 560px) {
+  .grid-4 { grid-template-columns: 1fr 1fr; }
+  .stat { justify-content: flex-end; }
+  .size-chip { flex: 1; justify-content: center; padding: 0 8px; }
+  .look-v { flex-wrap: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
