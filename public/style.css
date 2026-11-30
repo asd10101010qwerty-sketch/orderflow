@@ -593,9 +593,9 @@ textarea.input { height: auto; min-height: 76px; padding: 8px 10px; resize: vert
 .input::placeholder { color: var(--faint); }
 .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .input.err { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent); }
-.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .form-sec { display: flex; flex-direction: column; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--border); }
 .form-sec:first-child { padding-top: 0; }
 .form-sec:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -706,7 +706,7 @@ textarea.input { height: auto; min-height: 76px; padding: 8px 10px; resize: vert
   .bottom-nav .nav-item { flex-direction: column; gap: 2px; height: auto; padding: 6px 4px; font-size: 11px; justify-content: center; text-align: center; background: none; }
   .bottom-nav .nav-item .ic { width: 19px; height: 19px; }
   .bottom-nav .nav-item .count { position: absolute; top: 0; right: calc(50% - 22px); margin: 0; height: 16px; font-size: 10px; }
-  .grid-3, .grid-4 { grid-template-columns: 1fr 1fr; }
+  .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats { grid-template-columns: 1fr 1fr; }
   .stats .stat:nth-child(2) { border-right: 0; }
   .stats .stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
@@ -732,7 +732,7 @@ textarea.input { height: auto; min-height: 76px; padding: 8px 10px; resize: vert
   .ae-inner { padding-left: 14px; }
 }
 @media (max-width: 560px) {
-  .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); }
   .stats.three { grid-template-columns: 1fr 1fr 1fr; }
   .stat { padding: 12px; }
   .stat b { font-size: 20px; }
@@ -784,7 +784,7 @@ textarea.input { height: auto; min-height: 76px; padding: 8px 10px; resize: vert
   .cat-sort { font-size: 15px; }
 }
 @media (max-width: 560px) {
-  .grid-4 { grid-template-columns: 1fr 1fr; }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat { justify-content: flex-end; }
   .size-chip { flex: 1; justify-content: center; padding: 0 8px; }
   .look-v { flex-wrap: nowrap; }
@@ -1292,3 +1292,13 @@ html[data-nav="fade"]::view-transition-new(of-page) { animation: navFadeIn .28s 
 html, body { overflow-x: clip; max-width: 100%; overscroll-behavior-x: none; }
 .shell, .main, .page { min-width: 0; max-width: 100%; }
 @supports not (overflow: clip) { html, body { overflow-x: hidden; } }
+
+/* поля ввода не распирают окно (дата на iPhone) и не вызывают увеличение страницы при нажатии */
+.field, .grid-2 > *, .grid-3 > *, .grid-4 > * { min-width: 0; }
+.input, textarea.input, select.input { min-width: 0; max-width: 100%; }
+input[type="date"].input, input[type="time"].input { display: block; width: 100%; -webkit-appearance: none; appearance: none; text-align: left; min-height: 42px; }
+input[type="date"].input::-webkit-date-and-time-value { text-align: left; }
+.modal, .modal-body { max-width: 100%; overflow-x: hidden; }
+@media (max-width: 860px) {
+  .input, textarea.input, select.input, .tg-input-row textarea, .tg-search input, .pw-wrap .input { font-size: 16px; }
+}
