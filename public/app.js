@@ -153,6 +153,13 @@ function rtEvent(name, data) {
   if (name === 'change') onChange();
   else if (name === 'chat') { try { chatEvent(data); } catch (err) { console.error(err); } }
   else if (name === 'presence') { try { presenceEvent(data); } catch {} }
+  else if (name === 'sync') onSync();
+}
+// что-то изменилось в другой копии сайта — обновить данные, список чатов и открытую переписку
+function onSync() {
+  scheduleLoad();
+  loadChats();
+  if (S.view === 'chat' && S.chatId && typeof refreshChat === 'function') refreshChat(S.chatId);
 }
 function rtUp() { if (!S.online) { S.online = true; updateLive(); } scheduleLoad(); loadChats(); }
 function rtDown() { if (S.online) { S.online = false; updateLive(); } }
@@ -170,7 +177,7 @@ async function connectSse() {
   }
   const es = new EventSource(url);
   es.onopen = rtUp;
-  for (const ev of ['change', 'chat', 'presence']) es.addEventListener(ev, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch {} rtEvent(ev, d); });
+  for (const ev of ['change', 'chat', 'presence', 'sync']) es.addEventListener(ev, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch {} rtEvent(ev, d); });
   es.onerror = () => {
     rtDown();
     // билет одноразовый: при обрыве приложение берёт новый (сайт переподключается сам)
@@ -199,15 +206,23 @@ function connectPusher(rt, wait = 1000) {
   startPing();
 }
 // Без Pusher на хостинге: опрос, пока страница открыта на экране.
+// раз в 3 секунды сверяемся с номером последнего изменения; всё загружаем, только если он сменился
 function connectPoll() {
+  let ver = null;
   const tick = async () => {
-    if (document.visibilityState === 'visible') {
-      try { await load(true); await loadChats(); if (!S.online) { S.online = true; updateLive(); } }
-      catch { rtDown(); }
+    if (document.visibilityState === 'visible' && S.role) {
+      try {
+        const r = await api('GET', '/sync');
+        if (!S.online) { S.online = true; updateLive(); }
+        if (ver !== null && r.ver !== ver) onSync();
+        ver = r.ver;
+      } catch { rtDown(); }
     }
-    setTimeout(tick, 6000);
+    setTimeout(tick, 3000);
   };
   tick();
+  // вернулись на вкладку — сразу сверить
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.role) onSync(); });
   startPing();
 }
 // «в сети» без постоянного подключения — отметка раз в минуту, пока страница открыта
