@@ -127,7 +127,7 @@ function sortedChats() {
 /* ---------- разметка ---------- */
 function previewHtml(c) {
   const tp = typingNow(c.id);
-  if (tp) return `<span class="tg-typing">${c.type === 'direct' ? t('typing') : `${esc(nameOf(tp))} ${t('typing')}`}</span>`;
+  if (tp) return `<span class="tg-typing"><i class="tg-dots"><b></b><b></b><b></b></i>${c.type === 'direct' ? t('typing') : `${esc(nameOf(tp))} ${t('typing')}`}</span>`;
   const m = c.last;
   if (!m) return `<span class="muted">${c.type === 'general' ? t('generalChatSub') : t('noMessagesYet')}</span>`;
   const who = m.from === CH.me ? `<b>${t('you')}:</b> ` : c.type !== 'direct' ? `<b>${esc(nameOf(m.from))}:</b> ` : '';
@@ -147,7 +147,7 @@ function chatItem(c) {
   </button>`;
 }
 function chatListHtml() {
-  if (!CH.loaded) return `<div class="tg-empty"><div class="spinner"></div></div>`;
+  if (!CH.loaded) return `<div class="tg-skel-list" aria-busy="true">${'<div class="tg-item"><div class="sk sk-av"></div><span class="tg-item-body"><span class="sk sk-line w45"></span><span class="sk sk-line w80"></span></span></div>'.repeat(5)}</div>`;
   const q = CH.q.trim().toLowerCase();
   const chats = sortedChats().filter(c => !(c.type === 'direct' && !c.last) && (!q || chatTitle(c).toLowerCase().includes(q)));
   let html = chats.map(chatItem).join('');
@@ -163,7 +163,7 @@ function chatListHtml() {
 }
 function headStatus(c) {
   const tp = typingNow(c.id);
-  if (tp) return `<span class="tg-typing">${c.type === 'direct' ? t('typing') : `${esc(nameOf(tp))} ${t('typing')}`}</span>`;
+  if (tp) return `<span class="tg-typing"><i class="tg-dots"><b></b><b></b><b></b></i>${c.type === 'direct' ? t('typing') : `${esc(nameOf(tp))} ${t('typing')}`}</span>`;
   if (c.type === 'direct') { const p = otherOf(c); return `<span class="${p && p.online ? 'tg-online' : ''}">${lastSeenText(p)}</span>`; }
   const on = c.members.filter(l => CH.people[l] && CH.people[l].online).length;
   return `${c.members.length} ${t('membersShort')}${on ? `, ${on} ${t('onlineShort')}` : ''}`;
@@ -185,7 +185,7 @@ function replyQuote(c, id) {
 }
 function msgsHtml(c) {
   const list = (CH.msgs[c.id] || []).filter(m => !m.deleted);
-  if (!CH.msgs[c.id]) return `<div class="tg-empty"><div class="spinner"></div></div>`;
+  if (!CH.msgs[c.id]) return `<div class="tg-skel" aria-busy="true">${[62, 38, 74, 30, 55].map((w, i) => `<div class="tg-row ${i % 2 ? 'mine' : ''}"><div class="sk sk-bubble" style="width:${w}%"></div></div>`).join('')}</div>`;
   if (!list.length) return `<div class="tg-hello"><div class="empty-ic">${icon('chats')}</div><b>${t('noMessagesYet')}</b><span>${t('sayHello')}</span></div>`;
   const group = c.type !== 'direct';
   // какие сообщения уже были на экране: новые появляются с анимацией
@@ -270,7 +270,8 @@ function updateChatBadge() {
     let c = $('.count', b);
     if (!n) { if (c) c.remove(); return; }
     if (!c) { c = document.createElement('span'); c.className = 'count'; b.appendChild(c); }
-    c.textContent = n > 99 ? '99+' : n;
+    const v = n > 99 ? '99+' : String(n);
+    if (c.textContent !== v) { c.textContent = v; c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump'); }
   });
   document.title = (n ? `(${n}) ` : '') + document.title.replace(/^\(\d+\+?\) /, '');
 }
@@ -279,7 +280,10 @@ function paintMsgs(keepBottom = true) {
   if (!c || !box) return;
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const top = box.scrollTop;
+  const morph = captureMorph(box);
   box.innerHTML = msgsHtml(c);
+  applyMorph(morph, box);
+  markLoaded(box);
   if (keepBottom && (atBottom || CH.stick)) { box.scrollTop = box.scrollHeight; CH.stick = true; CH.newBelow = 0; }
   else box.scrollTop = top;
   paintDown();
@@ -346,7 +350,7 @@ function orderCardHtml(m) {
       <span class="tg-opt-ck">${isDone || mineA ? icon('check') : ''}</span>
       <span class="tg-opt-body">
         <span class="tg-opt-top"><span class="tg-opt-t">${i + 1}. ${esc(a.title)}</span><span class="tg-opt-n">${isDone ? t('stepDone') : need ? `${n}/${need}` : n ? n : ''}</span></span>
-        <span class="tg-opt-bar"><i style="width:${Math.min(100, pct)}%"></i></span>
+        <span class="tg-opt-bar"><i data-wkey="poll-${a.id}" style="width:${Math.min(100, pct)}%"></i></span>
         ${ppl.length ? `<span class="tg-opt-ppl">${avatarStack(ppl, 4)}<small>${esc(ppl.map(nm).join(', '))}</small></span>` : ''}
       </span>
     </button>`;
@@ -651,8 +655,10 @@ const CHAT_ACTS = {
   person: (el, e) => { e.stopPropagation(); openPerson(el.dataset.id); },
   poll: (el, e) => {
     e.stopPropagation();
-    if (S.role !== 'worker') return;
-    busy(el, true);
+    if (S.role !== 'worker' || el.classList.contains('pending')) return;
+    // кнопку не подменяем крутилкой: полоска должна остаться на месте, чтобы плавно доехать до нового значения
+    el.classList.add('pending');
+    el.setAttribute('aria-busy', 'true');
     doAct(el.dataset.id, el.dataset.mine === '1' ? 'leave' : 'join', el.dataset.mine === '1' ? t('leftOk') : t('joinedOk'));
   },
   'chat-back': () => go('chat', { chatId: null }),

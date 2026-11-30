@@ -1302,3 +1302,87 @@ input[type="date"].input::-webkit-date-and-time-value { text-align: left; }
 @media (max-width: 860px) {
   .input, textarea.input, select.input, .tg-input-row textarea, .tg-search input, .pw-wrap .input { font-size: 16px; }
 }
+
+/* ================= Анимации, часть 2 ================= */
+/* фото проявляются по мере загрузки */
+.oc-media img, .pg-main img, .pg-thumb img, .tg-photos img, .tg-ocard-img, .gallery img, .avatar.photo img, .up-item img { opacity: 0; transition: opacity .45s ease, transform .6s var(--out); }
+.oc-media img:not(.ld), .pg-main img:not(.ld) { transform: scale(1.03); }
+img.ld { opacity: 1; }
+
+/* заготовки (скелетоны) с бегущим бликом */
+.sk { position: relative; overflow: hidden; background: var(--surface-3); border-radius: 8px; }
+.sk::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 70%, transparent), transparent); animation: shimmer 1.3s ease-in-out infinite; }
+[data-theme="dark"] .sk { background: var(--surface-2); }
+[data-theme="dark"] .sk::after { background: linear-gradient(90deg, transparent, rgba(255,255,255,.06), transparent); }
+@keyframes shimmer { to { transform: translateX(100%); } }
+.sk-line { height: 12px; border-radius: 6px; }
+.w30 { width: 30%; } .w40 { width: 40%; } .w45 { width: 45%; } .w60 { width: 60%; } .w80 { width: 80%; } .w90 { width: 90%; }
+.skel { min-height: 100vh; animation: fadeIn .3s .1s both; }
+.skel-top { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; border-bottom: 1px solid var(--border); }
+.sk-dot { width: 30px; height: 30px; border-radius: 8px; }
+.skel-page { max-width: 1240px; margin: 0 auto; padding: 28px 32px; display: flex; flex-direction: column; gap: 12px; }
+.sk-title { width: 220px; max-width: 60%; height: 26px; }
+.skel-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+.sk-card { display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
+.sk-card .sk-line { margin: 0 14px; }
+.sk-img { height: 150px; border-radius: 0; }
+.tg-skel { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+.tg-skel .tg-row { margin: 0; }
+.sk-bubble { height: 40px; border-radius: 14px; }
+.tg-skel-list .tg-item { pointer-events: none; }
+.sk-av { width: 50px; height: 50px; border-radius: 50%; flex: none; }
+.tg-skel-list .tg-item-body { gap: 8px; }
+@media (max-width: 860px) { .skel-page { padding: 18px 14px; } .skel-grid { grid-template-columns: 1fr; } }
+/* первый запуск: логотип «дышит» */
+.landing.boot { justify-content: center; }
+.boot-mark { width: 56px; height: 56px; border-radius: 16px; animation: breathe 1.6s ease-in-out infinite; }
+.boot-mark .ic { width: 28px; height: 28px; }
+@keyframes breathe { 0%, 100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.08); opacity: 1; } }
+
+/* «печатает…» — три прыгающие точки */
+.tg-dots { display: inline-flex; gap: 3px; margin-right: 5px; vertical-align: 2px; }
+.tg-dots b { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot 1.2s infinite ease-in-out; }
+.tg-dots b:nth-child(2) { animation-delay: .15s; } .tg-dots b:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-3px); opacity: 1; } }
+
+/* кнопка отправки загорается, когда есть что отправить */
+.tg-send { transition: background .15s, transform .25s var(--spring), opacity .2s; }
+.tg-compose:has(textarea:placeholder-shown):not(:has(.tg-att-item)) .tg-send { opacity: .45; transform: scale(.86); }
+.tg-compose:has(textarea:placeholder-shown):not(:has(.tg-att-item)) .tg-send .ic { transform: rotate(-20deg); }
+.tg-send .ic { transition: transform .3s var(--spring); }
+
+/* числа и счётчики при изменении */
+.num-bump { animation: numBump .5s var(--spring); display: inline-block; }
+@keyframes numBump { 30% { transform: scale(1.12); color: var(--accent); } }
+.count.bump, .tg-badge.bump { animation: badgeBump .45s var(--spring); }
+@keyframes badgeBump { 30% { transform: scale(1.35); } }
+
+/* уведомление: полоска оставшегося времени */
+.toast { position: relative; overflow: hidden; }
+.toast-time { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--c); opacity: .5; transform-origin: left; animation: toastTime 3s linear forwards; }
+@keyframes toastTime { to { transform: scaleX(0); } }
+
+/* экран входа — по шагам */
+.login-card > * { animation: fadeUp .5s var(--out) both; }
+.login-card > *:nth-child(1) { animation-delay: .05s; } .login-card > *:nth-child(2) { animation-delay: .1s; }
+.login-card > *:nth-child(3) { animation-delay: .15s; } .login-card > *:nth-child(4) { animation-delay: .2s; }
+.login-card > *:nth-child(5) { animation-delay: .25s; } .login-card > *:nth-child(6) { animation-delay: .3s; }
+.login-card > *:nth-child(7) { animation-delay: .35s; } .login-card > *:nth-child(8) { animation-delay: .4s; }
+.login-mark { animation: markIn .6s var(--spring) both !important; }
+@keyframes markIn { from { opacity: 0; transform: scale(.6) rotate(-12deg); } }
+
+/* активный пункт меню на компьютере: полоска слева */
+@media (min-width: 861px) {
+  .sidebar .nav-item::before { content: ''; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); transform: scaleY(0); transition: transform .25s var(--out); }
+  .sidebar .nav-item.active::before { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk::after, .boot-mark, .tg-dots b { animation: none !important; }
+  .oc-media img, .pg-main img { transform: none !important; }
+}
+
+.tg-opt.pending { opacity: .6; pointer-events: none; }
+.tg-opt.pending .tg-opt-ck { animation: ckWait .9s ease-in-out infinite; }
+@keyframes ckWait { 50% { transform: scale(.85); } }

@@ -235,15 +235,66 @@ function render(calm = false) {
 
   app.classList.toggle('calm', !!calm);
   const chatScroll = chatSaveScroll();
+  const morph = calm ? captureMorph(app) : null;
   app.innerHTML = view();
   if (S.role && S.loaded && !S.installOpen) syncUrl(false);
 
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && app.contains(el)) el.value = v; }
   if (focus) { const el = document.getElementById(focus.id); if (el) { el.focus(); try { el.setSelectionRange(focus.s, focus.e); } catch {} } }
   afterRender(calm);
+  applyMorph(morph, app);
+  markLoaded(app);
   chatAfterRender(chatScroll);
   document.body.classList.toggle('drawer-lock', !!S.drawer && !!$('#drawer'));
 }
+/* ---------- плавные изменения данных ---------- */
+// Полоски (data-wkey) и числа (data-ckey) при обновлении данных не перескакивают, а плавно доезжают от старого значения.
+function captureMorph(root = document) {
+  const w = {}, c = {};
+  // берём то, что сейчас видно на экране (а не конечное значение): если перерисовка случится посреди анимации, она продолжится без скачка
+  $$('[data-wkey]', root).forEach(el => {
+    const p = el.parentElement && el.parentElement.getBoundingClientRect().width;
+    w[el.dataset.wkey] = p ? (el.getBoundingClientRect().width / p * 100).toFixed(2) + '%' : el.style.width;
+  });
+  $$('[data-ckey]', root).forEach(el => { const v = Number(String(el.textContent).replace(/[^\d-]/g, '')); c[el.dataset.ckey] = Number.isFinite(v) ? v : Number(el.dataset.count) || 0; });
+  return { w, c };
+}
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function applyMorph(m, root = document) {
+  if (!m || reduceMotion()) return;
+  $$('[data-wkey]', root).forEach(el => {
+    const old = m.w[el.dataset.wkey];
+    if (old == null || Math.abs(parseFloat(old) - parseFloat(el.style.width)) < 0.5) return;
+    const to = el.style.width;
+    el.style.animation = 'none';
+    el.style.transition = 'none';
+    el.style.width = old;
+    void el.offsetWidth;
+    el.style.transition = 'width .7s cubic-bezier(.16, 1, .3, 1)';
+    el.style.width = to;
+  });
+  $$('[data-ckey]', root).forEach(el => {
+    const from = m.c[el.dataset.ckey], to = Number(el.dataset.count) || 0;
+    if (from == null || from === to) return;
+    tweenNum(el, from, to, 700);
+    el.classList.remove('num-bump'); void el.offsetWidth; el.classList.add('num-bump');
+  });
+}
+function tweenNum(el, from, to, dur) {
+  const start = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmtNum(Math.round(from + (to - from) * e));
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// фото проявляются, когда загрузились
+const FADE_IMG = '.oc-media img, .pg-main img, .pg-thumb img, .tg-photos img, .tg-ocard-img, .gallery img, .avatar.photo img, .up-item img';
+function markLoaded(root = document) {
+  $$(FADE_IMG, root).forEach(i => { if (i.complete) i.classList.add('ld'); });
+}
+for (const ev of ['load', 'error']) document.addEventListener(ev, (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('ld'); }, true);
 function afterRender(calm) {
   $$('.seg').forEach(seg => placeThumb(seg, true));
   if (!calm) countUp();
@@ -280,8 +331,16 @@ function updateLive() {
   });
 }
 
+// заготовка страницы, пока грузятся данные
+function skeletonHtml() {
+  const card = `<div class="sk-card"><div class="sk sk-img"></div><div class="sk sk-line w60"></div><div class="sk sk-line w90"></div><div class="sk sk-line w40"></div></div>`;
+  return `<div class="skel" aria-busy="true" aria-label="${t('loading')}">
+    <div class="skel-top"><div class="sk sk-dot"></div><div class="sk sk-line w30"></div></div>
+    <div class="skel-page"><div class="sk sk-title"></div><div class="sk sk-line w45"></div>
+      <div class="skel-grid">${card.repeat(4)}</div></div></div>`;
+}
 function view() {
-  const spinner = `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`;
+  const spinner = S.role ? skeletonHtml() : `<div class="landing boot"><span class="brand-mark boot-mark">${icon('logo')}</span></div>`;
   if (S.installOpen && !APP_MODE) return viewInstall();
   if (!S.authChecked) return spinner;
   if (!S.role) return viewLogin();
@@ -577,7 +636,7 @@ function viewWork() {
 
 /* ---------- заказы (директор / зам) ---------- */
 function statTile(n, label, ic, color, i) {
-  return `<div class="card stat anim" style="--i:${i}"><div class="stat-ic" style="--c:${color}">${icon(ic)}</div><div><b data-count="${n}">0</b><span>${label}</span></div></div>`;
+  return `<div class="card stat anim" style="--i:${i}"><div class="stat-ic" style="--c:${color}">${icon(ic)}</div><div><b data-count="${n}" data-ckey="${esc(S.view + ':' + label)}">0</b><span>${label}</span></div></div>`;
 }
 // Каталог заказов: фильтр по приоритету слева, сортировка и сетка карточек справа.
 const PRIO_ORDER = ['urgent', 'high', 'normal', 'low'];
@@ -640,7 +699,7 @@ function orderCard(o, i) {
       <span class="oc-status st-${st}"><i></i>${t('st_' + st)}</span>
       <b class="oc-title">${esc(o.title)}</b>
       <span class="oc-client">${esc(o.client) || '&nbsp;'}</span>
-      <span class="oc-prog"><span class="bar ${pct === 100 ? 'done' : ''}"><i style="width:${pct}%"></i></span><small>${done}/${total}</small></span>
+      <span class="oc-prog"><span class="bar ${pct === 100 ? 'done' : ''}"><i data-wkey="oc-${o.id}" style="width:${pct}%"></i></span><small>${done}/${total}</small></span>
       <span class="oc-foot"><span class="${late ? 'danger' : 'muted'}">${icon('calendar')}${o.deadline ? fmtD(o.deadline) : '—'}</span>${people.length ? avatarStack(people, 3) : ''}</span>
     </span></button>`;
 }
@@ -746,7 +805,7 @@ function viewOrder() {
         <div class="po-sub anim" style="--i:2">${t('orderNo')} #${o.number} · ${t('createdAt')} ${fmtDT(o.createdAt)}</div>
         <div class="po-progress anim" style="--i:3">
           <div class="big-pct"><b>${pct}%</b><span>${done} / ${total} ${t('actionsDone')}</span></div>
-          <div class="bar ${pct === 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div>
+          <div class="bar ${pct === 100 ? 'done' : ''}"><i data-wkey="po-${o.id}" style="width:${pct}%"></i></div>
           <div class="people"><span class="people-label">${icon('users')}${t('workingNow')}: <span class="people-count">${people.length}</span></span>${avatarStack(people, 6)}</div>
         </div>
         ${isBoss() ? `<div class="po-btns anim" style="--i:3">
@@ -981,7 +1040,7 @@ function viewAdmin() {
           return `<div class="debt-row anim" style="--i:${Math.min(i, 12) + 8}">
             <button class="pay-order" data-act="open-order" data-id="${o.id}"><b>#${o.number} ${esc(o.title)}</b>${o.client ? `<span>${esc(o.client)}</span>` : ''}</button>
             <div class="debt-left"><b>${fmtMoney(o.price - paid)}</b><span>${t('outOf')} ${fmtMoney(o.price)}</span></div>
-            <div class="bar"><i style="width:${pct}%"></i></div>
+            <div class="bar"><i data-wkey="debt-${o.id}" style="width:${pct}%"></i></div>
             <button class="btn btn-sm" data-act="pay" data-id="${o.id}">${icon('plus')}${t('takePaymentShort')}</button>
           </div>`;
         }).join('')}</div>` : emptyState('checkCircle', t('noDebts'), '')}
@@ -998,7 +1057,7 @@ function orderMoneyHtml(o) {
   return `<div class="po-money anim" style="--i:4">
     <div class="pm-head"><h3>${icon('wallet')}${t('payment')}</h3><button class="btn btn-sm btn-primary" data-act="pay" data-id="${o.id}">${icon('plus')}${t('takePaymentShort')}</button></div>
     ${price ? `<div class="pm-nums"><div><small>${t('price')}</small><b>${fmtMoney(price)}</b></div><div><small>${t('paid')}</small><b class="ok">${fmtMoney(paid)}</b></div><div><small>${t('left')}</small><b class="${left ? 'due' : 'ok'}">${left ? fmtMoney(left) : t('paidFull')}</b></div></div>
-      <div class="bar ${pct === 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div>`
+      <div class="bar ${pct === 100 ? 'done' : ''}"><i data-wkey="pm-${o.id}" style="width:${pct}%"></i></div>`
       : `<p class="muted">${t('noPriceOrder')}${paid ? ` · ${t('paid')}: ${fmtMoney(paid)}` : ''}</p>`}
     ${pays.length ? `<div class="pay-list compact">${pays.map((p, i) => paymentRow({ o, p }, i, false)).join('')}</div>` : ''}
   </div>`;
@@ -1139,7 +1198,7 @@ function confirmBox({ title, text, ok, danger = true, ic = 'trash' }) {
 function toast(msg, type = 'success') {
   const el = document.createElement('div');
   el.className = 'toast ' + type;
-  el.innerHTML = icon(type === 'error' ? 'alert' : type === 'info' ? 'info' : 'checkCircle') + `<span>${esc(msg)}</span>`;
+  el.innerHTML = icon(type === 'error' ? 'alert' : type === 'info' ? 'info' : 'checkCircle') + `<span>${esc(msg)}</span><i class="toast-time"></i>`;
   $('#toasts').appendChild(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); }, 3000);
 }
