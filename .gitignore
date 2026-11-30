@@ -1,0 +1,10 @@
+# Рабочие данные приложения (заказы, работники, фото) — не код
+data/db.json
+data/db.json.*
+data/uploads/
+
+# Служебное
+node_modules/
+*.log
+.DS_Store
+Thumbs.db

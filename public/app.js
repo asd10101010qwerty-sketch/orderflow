@@ -1,0 +1,1154 @@
+/* OrderFlow — клиентская часть (vanilla JS) */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const S = {
+  db: { workers: [], orders: [] },
+  role: localStorage.getItem('of_role') || null,
+  workerId: localStorage.getItem('of_worker') || null,
+  lang: localStorage.getItem('of_lang') || 'ru',
+  view: null, orderId: null,
+  prio: 'all', sort: 'new', gi: 0, taskFilter: 'all', q: '',
+  online: false, loaded: false, pickNew: false,
+  prev: {},
+};
+if (!I18N[S.lang]) S.lang = 'ru';
+
+/* ---------- утилиты ---------- */
+const t = (k) => (I18N[S.lang] && I18N[S.lang][k]) ?? I18N.ru[k] ?? k;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const loc = () => LOCALES[S.lang] || 'ru-RU';
+function safeFmt(fn, fallback) { try { return fn(); } catch { return fallback; } }
+const pad = (n) => String(n).padStart(2, '0');
+const todayYMD = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const isOverdue = (ymd) => !!ymd && ymd < todayYMD();
+const fmtD = (ymd) => ymd ? safeFmt(() => new Date(ymd + 'T00:00').toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' }), ymd) : '';
+const fmtDT = (iso) => iso ? safeFmt(() => new Date(iso).toLocaleString(loc(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), iso) : '';
+function fmtTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (d.toDateString() === new Date().toDateString()) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return fmtDT(iso);
+}
+const fmtNum = (n) => safeFmt(() => Number(n).toLocaleString(loc()), String(n));
+
+const W = (id) => S.db.workers.find(w => w.id === id);
+const allActions = () => S.db.orders.flatMap(o => o.actions.map((a, idx) => ({ o, a, idx })));
+function findAct(id) { return allActions().find(x => x.a.id === id); }
+function orderStatus(o) {
+  const a = o.actions;
+  if (!a.length) return 'new';
+  if (a.every(x => x.status === 'done')) return 'done';
+  if (a.some(x => x.status !== 'open')) return 'progress';
+  return 'new';
+}
+const isMine = (a) => a.assignees.some(x => x.workerId === S.workerId);
+const myActive = () => allActions().filter(x => x.a.status !== 'done' && isMine(x.a));
+const myDone = () => allActions().filter(x => x.a.status === 'done' && isMine(x.a));
+function workingPeople(list) {
+  const ids = new Set();
+  list.forEach(({ a }) => { if (a.status !== 'done') a.assignees.forEach(x => ids.add(x.workerId)); });
+  return [...ids].map(W).filter(Boolean);
+}
+function hue(s) { let h = 0; for (const c of s || '') h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
+const nm = (w) => w ? (w.name || `${t('role_worker')} ${w.num || ''}`.trim()) : '';
+const avatar = (w, cls = '') => w ? `<span class="avatar ${cls}" style="--h:${hue(w.id + (w.num || w.name))}" title="${esc(nm(w))}">${w.name ? esc(initials(w.name)) : (w.num || '?')}</span>` : '';
+function avatarStack(ws, max = 5) {
+  if (!ws.length) return '';
+  const extra = ws.length - max;
+  return `<div class="stack">${ws.slice(0, max).map(w => avatar(w, 'sm')).join('')}${extra > 0 ? `<span class="avatar sm more">+${extra}</span>` : ''}</div>`;
+}
+const badge = (cls, text, ic) => `<span class="badge ${cls}">${ic ? icon(ic) : '<span class="dot"></span>'}${text}</span>`;
+function statusBadge(st, forAction) {
+  if (st === 'done') return badge('st-done', forAction ? t('st_actionDone') : t('st_done'), 'check');
+  if (st === 'progress') return `<span class="badge st-progress live-dot"><span class="dot"></span>${t('st_progress')}</span>`;
+  return forAction ? badge('st-open', t('st_open')) : badge('st-new', t('st_new'));
+}
+const prioBadge = (p) => p && p !== 'normal' ? `<span class="badge pr-${p}">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>` : '';
+const gallery = (arr, group, sm) => arr && arr.length ? `<div class="gallery ${sm ? 'sm' : ''}">${arr.map(u => `<img src="${esc(u)}" loading="lazy" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${esc(group)}">`).join('')}</div>` : '';
+const isBoss = () => S.role === 'director' || S.role === 'deputy';
+
+/* ---------- API ---------- */
+async function api(method, url, body) {
+  const r = await fetch('/api' + url, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+let loadSeq = 0;
+async function load(calm = true) {
+  const my = ++loadSeq;
+  try {
+    const data = await api('GET', '/state');
+    if (my !== loadSeq) return;
+    S.db = data; S.loaded = true;
+    if (S.role) render(calm);
+  } catch { /* сервер недоступен — индикатор покажет */ }
+}
+let loadTimer = null;
+function scheduleLoad() { clearTimeout(loadTimer); loadTimer = setTimeout(() => load(true), 120); }
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onopen = () => { S.online = true; updateLive(); scheduleLoad(); };
+  es.addEventListener('change', scheduleLoad);
+  es.onerror = () => { S.online = false; updateLive(); };
+}
+
+/* ---------- рендер ---------- */
+function render(calm = false) {
+  const app = $('#app');
+  document.documentElement.lang = S.lang;
+  // сохраняем значения и фокус полей при живом обновлении
+  const vals = {};
+  $$('input[id], textarea[id]', app).forEach(el => { if (el.type !== 'file') vals[el.id] = el.value; });
+  const ae = document.activeElement;
+  const focus = ae && ae.id && app.contains(ae) ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
+
+  app.classList.toggle('calm', !!calm);
+  app.innerHTML = view();
+
+  for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && app.contains(el)) el.value = v; }
+  if (focus) { const el = document.getElementById(focus.id); if (el) { el.focus(); try { el.setSelectionRange(focus.s, focus.e); } catch {} } }
+  afterRender(calm);
+}
+function afterRender(calm) {
+  $$('.seg').forEach(seg => placeThumb(seg, true));
+  if (!calm) countUp();
+  else $$('[data-count]').forEach(el => { el.textContent = fmtNum(el.dataset.count); });
+  // запоминаем статусы для подсветки изменений
+  S.prev = {};
+  allActions().forEach(({ a }) => { S.prev[a.id] = a.status; });
+}
+function placeThumb(seg, instant) {
+  const on = $('.on', seg), th = $('.thumb', seg);
+  if (!on || !th) return;
+  if (instant) th.style.transition = 'none';
+  th.style.left = on.offsetLeft + 'px';
+  th.style.width = on.offsetWidth + 'px';
+  if (instant) { th.offsetWidth; th.style.transition = ''; }
+}
+function countUp() {
+  $$('[data-count]').forEach(el => {
+    const to = Number(el.dataset.count) || 0;
+    const start = performance.now(), dur = 900;
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const e = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmtNum(Math.round(to * e));
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+function updateLive() {
+  $$('.live').forEach(el => {
+    el.classList.toggle('off', !S.online);
+    el.innerHTML = `<i></i><span>${S.online ? t('live') : t('offline')}</span>`;
+  });
+}
+
+function view() {
+  if (!S.role) return viewRoles();
+  if (!S.loaded) return `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`;
+  if (S.role === 'worker' && !W(S.workerId)) { ensureWorker(); return `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`; }
+  return viewShell();
+}
+
+/* ---------- общие элементы ---------- */
+const langSeg = () => `<div class="seg">${['ru', 'uz', 'en'].map(l => `<button class="${S.lang === l ? 'on' : ''}" data-act="lang" data-v="${l}">${l.toUpperCase()}</button>`).join('')}<span class="thumb"></span></div>`;
+const themeBtn = () => `<button class="icon-btn theme-btn" data-act="theme" title="${t('theme')}">${icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</button>`;
+const liveHtml = () => `<div class="live ${S.online ? '' : 'off'}"><i></i><span>${S.online ? t('live') : t('offline')}</span></div>`;
+const brand = () => `<div class="brand"><span class="brand-mark">${icon('logo')}</span><span>OrderFlow</span></div>`;
+function emptyState(ic, title, sub, btn = '') {
+  return `<div class="empty anim"><div class="empty-ic">${icon(ic)}</div><h3>${title}</h3><p>${sub}</p>${btn}</div>`;
+}
+
+/* ---------- выбор роли ---------- */
+function viewRoles() {
+  const roles = [
+    ['director', 'crown', '#6366f1', '#8b5cf6'],
+    ['deputy', 'shield', '#0ea5e9', '#6366f1'],
+    ['worker', 'helmet', '#f59e0b', '#ef4444'],
+  ];
+  return `<div class="landing">
+    <div class="landing-top">${brand()}<div style="display:flex;gap:10px">${langSeg()}${themeBtn()}</div></div>
+    <div class="hero anim"><h1>${t('chooseRole')}</h1><p>${t('chooseRoleSub')}</p></div>
+    <div class="roles anim" style="--i:1">${roles.map(([r, ic, c, c2], i) => `
+      <button class="role-card" data-act="role" data-v="${r}">
+        <div class="role-icon">${icon(ic)}</div>
+        <h3>${t('role_' + r)}</h3>
+        <p>${t('role_' + r + '_d')}</p>
+        <span class="role-go">${t('enter')}${icon('chevronRight')}</span>
+      </button>`).join('')}
+    </div>
+  </div>`;
+}
+
+/* ---------- работник без регистрации: устройство = работник ---------- */
+let creatingWorker = false;
+async function ensureWorker() {
+  if (creatingWorker) return;
+  creatingWorker = true;
+  try {
+    const w = await api('POST', '/workers', { auto: true });
+    S.workerId = w.id; localStorage.setItem('of_worker', w.id);
+    S.db.workers.push(w); S.view = null;
+  } catch { toast(t('error'), 'error'); }
+  creatingWorker = false;
+  render(false);
+}
+/* (старый выбор профиля больше не используется) */
+function viewPick() {
+  const form = `<div class="person-card anim" style="grid-column:1/-1;flex-direction:column;align-items:stretch;gap:14px;cursor:default">
+      <div class="grid-2">
+        <div class="field"><label>${icon('user')}${t('name')} <span class="req">*</span></label><input class="input" id="nw-name" autocomplete="off"></div>
+        <div class="field"><label>${icon('briefcase')}${t('position')}</label><input class="input" id="nw-pos" autocomplete="off"></div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" data-act="pick-cancel">${t('cancel')}</button>
+        <button class="btn btn-primary" data-act="pick-create">${icon('check')}${t('create')}</button>
+      </div></div>`;
+  return `<div class="landing">
+    <div class="landing-top"><button class="btn btn-ghost" data-act="logout">${icon('back')}${t('back')}</button><div style="display:flex;gap:10px">${langSeg()}${themeBtn()}</div></div>
+    <div class="hero anim"><h1>${t('whoAreYou')}</h1><p>${t('whoAreYouSub')}</p></div>
+    <div class="picker"><div class="picker-grid">
+      ${S.db.workers.map((w, i) => `<button class="person-card anim" style="--i:${i + 1}" data-act="pick-worker" data-id="${w.id}">${avatar(w)}<div><div class="name">${esc(nm(w))}</div><div class="sub">${esc(w.position || t('role_worker'))}</div></div></button>`).join('')}
+      ${S.pickNew || !S.db.workers.length ? form : `<button class="person-card add anim" style="--i:${S.db.workers.length + 1}" data-act="pick-new">${icon('userPlus')}${t('newProfile')}</button>`}
+    </div></div>
+  </div>`;
+}
+
+/* ---------- каркас ---------- */
+function navItems() {
+  if (S.role === 'worker') {
+    const open = allActions().filter(x => x.a.status !== 'done' && !isMine(x.a)).length;
+    return [['orders', 'box', t('nav_orders'), 0], ['tasks', 'list', t('nav_tasks'), open], ['cabinet', 'user', t('nav_cabinet'), myActive().length], ['history', 'history', t('nav_history'), 0]];
+  }
+  return [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0]];
+}
+function meCard() {
+  if (S.role === 'worker') {
+    const w = W(S.workerId);
+    return `${avatar(w)}<div><div class="name">${esc(nm(w))}</div><div class="sub">${t('role_worker')}</div></div>`;
+  }
+  const ic = S.role === 'director' ? 'crown' : 'shield';
+  return `<span class="avatar" style="--h:${S.role === 'director' ? 245 : 200}">${icon(ic)}</span><div><div class="name">${t('role_' + S.role)}</div><div class="sub">OrderFlow</div></div>`;
+}
+function viewShell() {
+  if (!S.view) S.view = S.role === 'worker' ? 'orders' : 'work';
+  const cur = S.view === 'order' ? 'orders' : S.view;
+  const nav = navItems().map(([v, ic, label, count]) => `<button class="nav-item ${cur === v ? 'active' : ''}" data-act="nav" data-v="${v}">${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`).join('');
+  return `<div class="shell">
+    <aside class="sidebar">${brand()}${nav}<div class="me-card">${meCard()}<button class="icon-btn danger" data-act="logout" title="${t('logout')}">${icon('logout')}</button></div></aside>
+    <main class="main">
+      <header class="topbar">
+        <div class="mobile-brand">${brand()}</div>
+        <div class="spacer"></div>
+        ${liveHtml()}${langSeg()}${themeBtn()}
+        <button class="icon-btn danger mobile-only" data-act="logout" title="${t('logout')}">${icon('logout')}</button>
+      </header>
+      <div class="page">${pageHtml()}</div>
+    </main>
+    <nav class="bottom-nav">${nav}</nav>
+  </div>`;
+}
+function pageHtml() {
+  if (S.role === 'worker') {
+    if (S.view === 'cabinet') return viewCabinet();
+    if (S.view === 'history') return viewHistory();
+    if (S.view === 'tasks') return viewTasks();
+    if (S.view === 'order') return viewOrder();
+    return viewOrders();
+  }
+  if (S.view === 'order') return viewOrder();
+  if (S.view === 'workers') return viewWorkers();
+  if (S.view === 'work') return viewWork();
+  return viewOrders();
+}
+
+/* ---------- раздел «Работа» (директор / зам) ---------- */
+// Плитки разделов работы; пока одна — «Заказы». Новые разделы добавляются сюда.
+function workTiles() {
+  const active = S.db.orders.filter(o => orderStatus(o) === 'progress').length;
+  return [
+    { view: 'orders', ic: 'box', title: t('nav_orders'), sub: `${t('stat_orders')}: ${fmtNum(S.db.orders.length)} · ${t('st_progress')}: ${fmtNum(active)}` },
+  ];
+}
+function viewWork() {
+  return `<div class="page-head anim"><div><h1>${t('work')}</h1><p>${t('workSub')}</p></div></div>
+    <div class="work-grid">${workTiles().map((c, i) => `
+      <button class="work-tile anim" style="--i:${i + 1}" data-act="nav" data-v="${c.view}">
+        <span class="work-tile-ic">${icon(c.ic)}</span>
+        <span class="work-tile-txt"><b>${esc(c.title)}</b><small>${esc(c.sub)}</small></span>
+        <span class="work-tile-go">${icon('chevronRight')}</span>
+      </button>`).join('')}</div>`;
+}
+
+/* ---------- заказы (директор / зам) ---------- */
+function statTile(n, label, ic, color, i) {
+  return `<div class="card stat anim" style="--i:${i}"><div class="stat-ic" style="--c:${color}">${icon(ic)}</div><div><b data-count="${n}">0</b><span>${label}</span></div></div>`;
+}
+// Каталог заказов: фильтр по приоритету слева, сортировка и сетка карточек справа.
+const PRIO_ORDER = ['urgent', 'high', 'normal', 'low'];
+const SORTS = ['new', 'deadline', 'priority'];
+const workCrumb = () => isBoss() ? `<button data-act="nav" data-v="work">${t('work')}</button><span>/</span>` : '';
+function viewOrders() {
+  return `<nav class="crumbs anim" aria-label="breadcrumbs">${workCrumb()}<b>${t('orders')}</b></nav>
+    <div class="page-head cat-head anim"><h1>${t('orders')}</h1>
+      <div class="cat-head-tools">
+        <div class="search">${icon('search')}<input class="input" id="q" placeholder="${t('search')}" value="${esc(S.q)}" autocomplete="off" aria-label="${t('search')}"></div>
+        ${isBoss() ? `<button class="btn btn-primary btn-lg" data-act="new-order">${icon('plus')}${t('newOrder')}</button>` : ''}
+      </div></div>
+    <div class="catalog">
+      <aside class="cat-side anim" style="--i:2"><h2>${t('priority')}</h2><div id="prio-list">${prioListHtml()}</div></aside>
+      <section class="cat-main" id="orders-list">${ordersListHtml()}</section>
+    </div>`;
+}
+function prioListHtml() {
+  const cnt = (p) => S.db.orders.filter(o => p === 'all' || (o.priority || 'normal') === p).length;
+  return ['all', ...PRIO_ORDER].map(p => `<button class="cat-link ${S.prio === p ? 'on' : ''}" data-act="prio" data-v="${p}" aria-pressed="${S.prio === p}">
+    ${p === 'all' ? '' : `<span class="prio-dot pr-${p}"></span>`}<span>${p === 'all' ? t('all') : t('p_' + p)}</span><small>${cnt(p)}</small></button>`).join('');
+}
+function matchOrderQ(o) {
+  const q = S.q.trim().toLowerCase();
+  if (!q) return true;
+  return [o.title, o.client, o.description, o.note, '#' + o.number, ...o.actions.map(a => a.title)].some(s => (s || '').toLowerCase().includes(q));
+}
+function sortedOrders(list) {
+  const arr = [...list];
+  const dl = (o) => o.deadline || '9999-99-99'; // без срока — в конец
+  if (S.sort === 'deadline') arr.sort((a, b) => dl(a).localeCompare(dl(b)));
+  else if (S.sort === 'priority') arr.sort((a, b) => PRIO_ORDER.indexOf(a.priority || 'normal') - PRIO_ORDER.indexOf(b.priority || 'normal'));
+  else arr.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return arr;
+}
+function ordersListHtml() {
+  if (!S.db.orders.length) return isBoss()
+    ? emptyState('inbox', t('noOrders'), t('noOrdersSub'), `<button class="btn btn-primary" data-act="new-order">${icon('plus')}${t('newOrder')}</button>`)
+    : emptyState('inbox', t('noOrders'), t('noOrdersWorker'));
+  const list = sortedOrders(S.db.orders.filter(o => (S.prio === 'all' || (o.priority || 'normal') === S.prio) && matchOrderQ(o)));
+  const bar = `<div class="cat-bar"><span class="muted">${t('foundOrders')}: <b>${list.length}</b></span>
+    <select class="input cat-sort" id="sort" aria-label="${t('sortBy')}">${SORTS.map(v => `<option value="${v}" ${S.sort === v ? 'selected' : ''}>${t('sort_' + v)}</option>`).join('')}</select></div>`;
+  if (!list.length) return bar + emptyState('search', t('nothingFound'), '');
+  return bar + `<div class="order-grid">${list.map((o, i) => orderCard(o, i)).join('')}</div>`;
+}
+function orderCard(o, i) {
+  const st = orderStatus(o);
+  const total = o.actions.length, done = o.actions.filter(a => a.status === 'done').length;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const people = workingPeople(o.actions.map(a => ({ a })));
+  const withPhoto = o.actions.find(a => a.photos.length);
+  const cover = o.photos[0] || (withPhoto ? withPhoto.photos[0] : '');
+  const late = st !== 'done' && isOverdue(o.deadline);
+  const p = o.priority || 'normal';
+  return `<button class="order-card anim" style="--i:${Math.min(i, 12) + 3}" data-act="open-order" data-id="${o.id}">
+    <span class="oc-media">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span class="oc-ph">${icon('box')}</span>`}
+      <span class="oc-tags"><span class="badge pr-${p} solid">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>${late ? `<span class="badge overdue solid">${icon('alert')}${t('overdue')}</span>` : ''}</span>
+      <span class="oc-num">#${o.number}</span></span>
+    <span class="oc-body">
+      <span class="oc-status st-${st}"><i></i>${t('st_' + st)}</span>
+      <b class="oc-title">${esc(o.title)}</b>
+      <span class="oc-client">${esc(o.client) || '&nbsp;'}</span>
+      <span class="oc-prog"><span class="bar ${pct === 100 ? 'done' : ''}"><i style="width:${pct}%"></i></span><small>${done}/${total}</small></span>
+      <span class="oc-foot"><span class="${late ? 'danger' : 'muted'}">${icon('calendar')}${o.deadline ? fmtD(o.deadline) : '—'}</span>${people.length ? avatarStack(people, 3) : ''}</span>
+    </span></button>`;
+}
+
+/* ---------- карточка заказа ---------- */
+function infoRows(o) {
+  const rows = [
+    ['user', t('client'), o.client],
+    ['phone', t('contact'), o.contact],
+    ['mapPin', t('address'), o.address],
+    ['hash', t('quantity'), o.quantity ? `${fmtNum(o.quantity)} ${o.unit || t('unitPh')}` : ''],
+    ['wallet', t('price'), o.price ? fmtNum(o.price) : ''],
+    ['calendar', t('deadline'), o.deadline ? fmtD(o.deadline) + (orderStatus(o) !== 'done' && isOverdue(o.deadline) ? ` · ${t('overdue')}` : '') : ''],
+    ['flag', t('priority'), t('p_' + (o.priority || 'normal'))],
+    ['palette', t('color'), o.color ? (o.colorName || o.color) : ''],
+    ['maximize', t('size'), o.size ? t('size_' + o.size) : ''],
+    ['clock', t('createdAt'), fmtDT(o.createdAt)],
+  ].filter(r => r[2]);
+  return `<div class="info-list">${rows.map(([ic, l, v]) => `<div class="info-row">${icon(ic)}<div><small>${l}</small>${esc(v)}</div></div>`).join('')}</div>`;
+}
+function descHtml(o) {
+  if (!o.description && !o.note) return '';
+  return `${o.description ? `<div class="text-block">${esc(o.description)}</div>` : ''}${o.note ? `<div class="note-box" style="margin-top:${o.description ? 14 : 0}px"><b>${icon('note')}${t('note')}</b>${esc(o.note)}</div>` : ''}`;
+}
+function ringHtml(pct) {
+  const len = 2 * Math.PI * 42;
+  return `<div class="ring-txt"><svg class="ring" viewBox="0 0 100 100"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pct === 100 ? '#10b981' : '#6366f1'}"/><stop offset="1" stop-color="${pct === 100 ? '#34d399' : '#a855f7'}"/></linearGradient></defs>
+    <circle class="ring-bg" cx="50" cy="50" r="42"/><circle class="ring-fg" cx="50" cy="50" r="42" style="--len:${len};stroke-dasharray:${len};stroke-dashoffset:${len * (1 - pct / 100)}"/></svg>
+    <div class="ring-num">${pct}%</div></div>`;
+}
+// Страница заказа в стиле карточки товара: слева фото, цвет и размер, справа порядок выполнения.
+const orderPhotos = (o) => o.photos.length ? o.photos : o.actions.flatMap(a => a.photos);
+function galleryHtml(o) {
+  const ph = orderPhotos(o);
+  if (!ph.length) return `<div class="pg-empty">${icon('image')}<span>${t('noPhotos')}</span>
+    ${isBoss() ? `<button class="btn btn-sm" data-act="edit-order" data-id="${o.id}">${icon('camera')}${t('addPhoto')}</button>` : ''}</div>`;
+  const g = 'og-' + o.id;
+  const i = Math.min(Math.max(S.gi || 0, 0), ph.length - 1);
+  const many = ph.length > 1;
+  return `<div class="pg ${many ? '' : 'single'}">
+    ${many ? `<div class="pg-thumbs">${ph.map((u, k) => `<button class="pg-thumb ${k === i ? 'on' : ''}" data-act="gal-pick" data-k="${k}" aria-label="${t('photos')} ${k + 1}"><img src="${esc(u)}" alt="" loading="lazy" data-group="${g}" data-src="${esc(u)}"></button>`).join('')}</div>` : ''}
+    <div class="pg-main">
+      <img id="pg-img" src="${esc(ph[i])}" alt="${esc(o.title)}" data-act="lightbox" data-src="${esc(ph[i])}" data-group="${g}">
+      ${many ? `<button class="pg-nav prev" data-act="gal" data-d="-1" aria-label="${t('prevPhoto')}">${icon('back')}</button>
+        <button class="pg-nav next" data-act="gal" data-d="1" aria-label="${t('nextPhoto')}">${icon('chevronRight')}</button>
+        <span class="pg-count" id="pg-count">${i + 1} / ${ph.length}</span>` : ''}
+    </div></div>`;
+}
+// листает фото без перерисовки страницы
+function setGal(k) {
+  const o = S.db.orders.find(x => x.id === S.orderId);
+  if (!o) return;
+  const ph = orderPhotos(o);
+  if (!ph.length) return;
+  S.gi = (k + ph.length) % ph.length;
+  const img = $('#pg-img');
+  if (!img) return;
+  img.src = ph[S.gi]; img.dataset.src = ph[S.gi];
+  $$('.pg-thumb').forEach((b, j) => b.classList.toggle('on', j === S.gi));
+  const c = $('#pg-count'); if (c) c.textContent = `${S.gi + 1} / ${ph.length}`;
+}
+function lookHtml(o) {
+  const color = o.color
+    ? `<span class="swatch on static" style="--sw:${esc(o.color)}">${icon('check')}</span>`
+    : `<span class="muted">${t('notSet')}</span>`;
+  const sizes = ['small', 'medium', 'large'].map(z => `<span class="size-chip ${o.size === z ? 'on' : ''}">${t('size_' + z)}</span>`).join('');
+  const params = [
+    o.quantity ? [t('quantity'), `${fmtNum(o.quantity)} ${esc(o.unit || t('unitPh'))}`] : null,
+    o.price ? [t('price'), fmtNum(o.price)] : null,
+  ].filter(Boolean);
+  return `<div class="look">
+    <div class="look-row"><div class="look-l">${t('color')}: <b>${o.color ? esc(o.colorName || o.color) : ''}</b></div><div class="look-v">${color}</div></div>
+    <div class="look-row"><div class="look-l">${t('size')}: <b>${o.size ? t('size_' + o.size) : ''}</b></div><div class="look-v">${o.size ? sizes : `<span class="muted">${t('notSet')}</span>`}</div></div>
+    ${params.length ? `<div class="look-params">${params.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>` : ''}
+  </div>`;
+}
+function viewOrder() {
+  const o = S.db.orders.find(x => x.id === S.orderId);
+  if (!o) { S.view = 'orders'; return viewOrders(); }
+  const st = orderStatus(o);
+  const total = o.actions.length, done = o.actions.filter(a => a.status === 'done').length;
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const people = workingPeople(o.actions.map(a => ({ a })));
+  const late = st !== 'done' && isOverdue(o.deadline);
+  const p = o.priority || 'normal';
+  const strip = [
+    ['user', t('client'), o.client], ['phone', t('contact'), o.contact],
+    ['mapPin', t('address'), o.address], ['calendar', t('deadline'), o.deadline ? fmtD(o.deadline) : ''],
+  ].filter(r => r[2]);
+  return `<nav class="crumbs anim" aria-label="breadcrumbs">${workCrumb()}
+      <button data-act="nav" data-v="orders">${t('orders')}</button><span>/</span><b>#${o.number}</b></nav>
+    <div class="po">
+      <div class="po-left anim" style="--i:1">
+        ${galleryHtml(o)}
+        ${lookHtml(o)}
+        ${o.description || o.note ? `<div class="po-desc"><h3>${t('description')}</h3>${descHtml(o)}</div>` : ''}
+      </div>
+      <div class="po-right">
+        <div class="po-tags anim" style="--i:2"><span class="badge pr-${p} solid">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>
+          ${late ? `<span class="badge overdue solid">${icon('alert')}${t('overdue')}</span>` : ''}
+          <span class="oc-status st-${st}"><i></i>${t('st_' + st)}</span></div>
+        <h1 class="po-title anim" style="--i:2">${esc(o.title)}</h1>
+        <div class="po-sub anim" style="--i:2">${t('orderNo')} #${o.number} · ${t('createdAt')} ${fmtDT(o.createdAt)}</div>
+        <div class="po-progress anim" style="--i:3">
+          <div class="big-pct"><b>${pct}%</b><span>${done} / ${total} ${t('actionsDone')}</span></div>
+          <div class="bar ${pct === 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div>
+          <div class="people"><span class="people-label">${icon('users')}${t('workingNow')}: <span class="people-count">${people.length}</span></span>${avatarStack(people, 6)}</div>
+        </div>
+        ${isBoss() ? `<div class="po-btns anim" style="--i:3">
+          <button class="btn btn-lg" data-act="edit-order" data-id="${o.id}">${icon('edit')}${t('edit')}</button>
+          ${S.role === 'director' ? `<button class="btn btn-lg btn-danger" data-act="delete-order" data-id="${o.id}">${icon('trash')}${t('delete')}</button>` : ''}
+        </div>` : ''}
+        ${strip.length ? `<div class="po-strip anim" style="--i:4">${strip.map(([ic, l, v]) => `<div>${icon(ic)}<span><small>${l}</small>${esc(v)}</span></div>`).join('')}</div>` : ''}
+        <div class="po-steps anim" style="--i:5">
+          <div class="po-steps-head"><h2>${t('steps')}</h2><span class="num">${done}/${total}</span></div>
+          ${total ? `<p class="muted">${t('stepsSub')}</p><div class="actions-list steps">${o.actions.map((a, i) => actionCard(o, a, i, isBoss() ? 'admin' : 'task', i + 6)).join('')}</div>`
+            : isBoss() ? emptyState('list', t('noActions'), t('actionsHint'), `<button class="btn btn-primary" data-act="edit-order" data-id="${o.id}">${icon('plus')}${t('addAction')}</button>`)
+            : emptyState('list', t('noActions'), '')}
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------- карточка действия ---------- */
+function actionCard(o, a, idx, mode, i, showOrder) {
+  const st = a.status;
+  const assign = a.assignees.map(x => ({ ...x, w: W(x.workerId) })).filter(x => x.w);
+  const mine = S.role === 'worker' && isMine(a);
+  const need = a.workersNeeded || 0;
+  const changed = S.prev[a.id] && S.prev[a.id] !== st ? ' changed' : '';
+
+  const meta = [];
+  if (a.quantity) meta.push(`<span>${icon('hash')}${fmtNum(a.quantity)} ${esc(a.unit || t('unitPh'))}</span>`);
+  if (need) meta.push(`<span>${icon('users')}${t('workersNeeded')}: ${need}</span>`);
+  if (a.deadline) meta.push(`<span class="${st !== 'done' && isOverdue(a.deadline) ? 'danger' : ''}">${icon('calendar')}${fmtD(a.deadline)}</span>`);
+
+  const people = st === 'done' ? '' : `<div class="people">
+      <span class="people-label">${icon('users')}${t('workingNow')}: <span class="people-count">${assign.length}${need ? ` / ${need}` : ''}</span></span>
+      ${assign.length ? assign.map(x => `<span class="person-chip ${x.workerId === S.workerId ? 'me' : ''}">${avatar(x.w, 'sm')}${esc(nm(x.w))} <small>${t('since')} ${fmtTime(x.startedAt)}</small></span>`).join('')
+        : `<span class="muted" style="font-size:13px">${t('nobodyWorking')}</span>`}
+      ${need && assign.length >= need ? `<span class="badge st-done">${icon('check')}${t('full')}</span>` : ''}
+    </div>`;
+
+  let doneBox = '';
+  if (st === 'done') {
+    const fw = W(a.finishedBy);
+    const others = assign.filter(x => x.workerId !== a.finishedBy).map(x => x.w);
+    doneBox = `<div class="done-box">
+      <div class="head">${icon('checkCircle')}${t('finishedBy')}: ${fw ? avatar(fw, 'sm') + esc(nm(fw)) : '—'} <small>· ${fmtDT(a.finishedAt)}</small>${others.length ? avatarStack(others) : ''}</div>
+      ${a.finishComment ? `<div class="cmt">${esc(a.finishComment)}</div>` : ''}
+      ${gallery(a.finishPhotos, 'f-' + a.id, true)}
+    </div>`;
+  }
+
+  let btns = '';
+  if (mode === 'admin' && st === 'done') btns = `<button class="btn btn-sm" data-act="reopen" data-id="${a.id}">${icon('undo')}${t('reopen')}</button>`;
+  if (mode === 'task' && st !== 'done') {
+    btns = mine
+      ? `<span class="badge st-progress">${icon('play')}${t('youAreIn')}</span><span style="flex:1"></span>
+         <button class="btn btn-sm btn-ghost" data-act="leave" data-id="${a.id}">${icon('x')}${t('leave')}</button>
+         <button class="btn btn-sm btn-success" data-act="finish" data-id="${a.id}">${icon('check')}${t('iFinished')}</button>`
+      : `<button class="btn btn-sm btn-primary" data-act="take" data-id="${a.id}">${icon('hand')}${t('take')}</button>`;
+  }
+  if (mode === 'mine') {
+    btns = `<button class="btn btn-success finish-btn" style="flex:1" data-act="finish" data-id="${a.id}">${icon('checkCircle')}${t('iFinished')}</button>
+      <button class="btn btn-ghost" data-act="leave" data-id="${a.id}" title="${t('leave')}">${icon('x')}${t('leave')}</button>`;
+  }
+
+  return `<div class="card action-item ${st}${changed} anim" style="--i:${i}">
+    <div class="a-num">${st === 'done' ? icon('check') : idx + 1}</div>
+    <div class="a-body">
+      <div class="a-top">
+        <div style="min-width:0">${showOrder ? `<div class="a-order">${icon('box')}#${o.number} · ${esc(o.title)}</div>` : ''}<div class="a-title">${esc(a.title)}</div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${prioBadge(a.priority)}${statusBadge(st, true)}</div>
+      </div>
+      ${meta.length ? `<div class="a-meta">${meta.join('')}</div>` : ''}
+      ${a.description ? `<div class="a-desc">${esc(a.description)}</div>` : ''}
+      ${a.note ? `<div class="note-box"><b>${icon('note')}${t('note')}</b>${esc(a.note)}</div>` : ''}
+      ${gallery(a.photos, 'a-' + a.id, true)}
+      ${people}${doneBox}
+      ${btns ? `<div class="a-btns">${btns}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+/* ---------- работники (директор / зам) ---------- */
+function viewWorkers() {
+  const acts = allActions();
+  return `<div class="page-head anim"><div><h1>${t('workers')}</h1><p>${t('workersSub')}</p></div></div>
+    ${!S.db.workers.length ? emptyState('users', t('noWorkers'), t('noWorkersSub')) : `<div class="workers-grid">${S.db.workers.map((w, i) => {
+      const doing = acts.filter(x => x.a.status !== 'done' && x.a.assignees.some(y => y.workerId === w.id));
+      const done = acts.filter(x => x.a.status === 'done' && x.a.assignees.some(y => y.workerId === w.id)).length;
+      return `<div class="card worker-card anim" style="--i:${i + 1}">
+        <div class="top">${avatar(w, 'lg')}<div><div class="name">${esc(nm(w))}</div>
+          <div class="status-dot ${doing.length ? 'busy' : 'free'}" style="margin-top:4px"><i></i>${doing.length ? t('st_progress') : t('idle')}</div></div>
+          ${S.role === 'director' ? `<button class="icon-btn danger" data-act="del-worker" data-id="${w.id}" title="${t('delete')}">${icon('trash')}</button>` : ''}</div>
+        <div class="mini-stats"><div><b>${doing.length}</b><span>${t('st_myActive')}</span></div><div><b>${done}</b><span>${t('completed')}</span></div></div>
+        ${doing.length ? `<div class="doing">${doing.map(x => `<div class="it">${icon('activity')}<span><b>${esc(x.a.title)}</b> · #${x.o.number} ${esc(x.o.title)}</span></div>`).join('')}</div>` : ''}
+      </div>`;
+    }).join('')}</div>`}`;
+}
+
+/* ---------- работник: задания ---------- */
+function taskChips() {
+  const base = allActions().filter(x => x.a.status !== 'done');
+  const cnt = { all: base.length, free: base.filter(x => !x.a.assignees.length).length, inwork: base.filter(x => x.a.assignees.length).length, mine: base.filter(x => isMine(x.a)).length };
+  return ['all', 'free', 'inwork', 'mine'].map(f => `<button class="chip ${S.taskFilter === f ? 'on' : ''}" data-act="task-filter" data-v="${f}">${f === 'all' ? t('all') : t('f_' + f)} <small>${cnt[f]}</small></button>`).join('');
+}
+function viewTasks() {
+  return `<div class="page-head anim"><div><h1>${t('tasks')}</h1><p>${t('tasksSub')}</p></div></div>
+    <div class="toolbar anim" style="--i:1">
+      <div class="search">${icon('search')}<input class="input" id="q" placeholder="${t('search')}" value="${esc(S.q)}" autocomplete="off"></div>
+      <div class="chips" id="chips">${taskChips()}</div>
+    </div>
+    <div id="tasks-list">${tasksListHtml()}</div>`;
+}
+function tasksListHtml() {
+  const q = S.q.trim().toLowerCase();
+  const f = S.taskFilter;
+  let i = 2;
+  const html = S.db.orders.map(o => {
+    const list = o.actions.map((a, idx) => ({ a, idx })).filter(({ a }) => {
+      if (a.status === 'done') return false;
+      if (f === 'free' && a.assignees.length) return false;
+      if (f === 'inwork' && !a.assignees.length) return false;
+      if (f === 'mine' && !isMine(a)) return false;
+      if (q && ![a.title, a.description, o.title, o.client, '#' + o.number].some(s => (s || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+    if (!list.length) return '';
+    return `<div class="group-head anim" style="--i:${i++}">
+        <h3>${esc(o.title)}</h3><span class="num">#${o.number}</span>${prioBadge(o.priority)}
+        ${o.deadline ? `<span class="badge ${isOverdue(o.deadline) ? 'overdue' : ''}" style="${isOverdue(o.deadline) ? '' : '--c:var(--muted)'}">${icon('calendar')}${fmtD(o.deadline)}</span>` : ''}
+        <span class="line"></span>
+        <button class="btn btn-sm btn-ghost" data-act="order-info" data-id="${o.id}">${icon('info')}${t('details')}</button>
+      </div>
+      <div class="actions-list">${list.map(({ a, idx }) => actionCard(o, a, idx, 'task', Math.min(i++, 14))).join('')}</div>`;
+  }).join('');
+  return html || emptyState('inbox', t('noTasks'), t('noTasksSub'));
+}
+
+/* ---------- работник: кабинет ---------- */
+function viewCabinet() {
+  const w = W(S.workerId);
+  const active = myActive();
+  const done = myDone();
+  const today = done.filter(x => x.a.finishedAt && new Date(x.a.finishedAt).toDateString() === new Date().toDateString()).length;
+  return `<div class="card hello-card anim">${avatar(w, 'lg')}<div style="position:relative"><h2>${t('hello')}, ${esc(nm(w))}</h2><p>${t('cabinetSub')}</p></div></div>
+    <div class="stats three">
+      ${statTile(active.length, t('st_myActive'), 'activity', 'var(--warn)', 1)}
+      ${statTile(today, t('st_today'), 'zap', 'var(--accent)', 2)}
+      ${statTile(done.length, t('st_total'), 'award', 'var(--success)', 3)}
+    </div>
+    <div class="group-head anim" style="--i:4"><h3>${t('myActive')}</h3><span class="num">${active.length}</span><span class="line"></span></div>
+    ${active.length ? `<div class="actions-list">${active.map(({ o, a, idx }, i) => actionCard(o, a, idx, 'mine', i + 5, true)).join('')}</div>`
+      : emptyState('helmet', t('noMine'), t('noMineSub'), `<button class="btn btn-primary" data-act="nav" data-v="tasks">${icon('list')}${t('goTasks')}</button>`)}`;
+}
+function viewHistory() {
+  const done = myDone().sort((x, y) => (y.a.finishedAt || '').localeCompare(x.a.finishedAt || ''));
+  return `<div class="page-head anim"><div><h1>${t('history')}</h1><p>${t('historySub')}</p></div></div>
+    ${done.length ? `<div class="actions-list">${done.map(({ o, a, idx }, i) => actionCard(o, a, idx, 'history', Math.min(i, 12) + 1, true)).join('')}</div>`
+      : emptyState('history', t('historyEmpty'), '')}`;
+}
+
+/* ---------- модальные окна ---------- */
+function openModal({ title, ic, body, foot, wide, sticky }) {
+  const back = document.createElement('div');
+  back.className = 'modal-back';
+  back.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">
+    ${title != null ? `<div class="modal-head">${ic ? `<span class="stat-ic" style="--c:var(--accent);width:40px;height:40px;border-radius:12px">${icon(ic)}</span>` : ''}<h3>${title}</h3><button class="icon-btn" data-close>${icon('x')}</button></div>` : ''}
+    <div class="modal-body">${body}</div>
+    ${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
+  $('#modal-root').appendChild(back);
+  document.body.style.overflow = 'hidden';
+  const m = { el: back, onClose: null };
+  m.close = () => {
+    if (back.classList.contains('closing')) return;
+    back.classList.add('closing');
+    if (m.onClose) m.onClose();
+    setTimeout(() => { back.remove(); if (!$('#modal-root').children.length) document.body.style.overflow = ''; }, 230);
+  };
+  back._close = m.close;
+  back.addEventListener('click', e => {
+    if ((e.target === back && !sticky) || e.target.closest('[data-close]')) m.close();
+  });
+  setTimeout(() => { const f = $('[autofocus]', back); if (f) f.focus(); }, 60);
+  return m;
+}
+function confirmBox({ title, text, ok, danger = true, ic = 'trash' }) {
+  return new Promise(res => {
+    let answered = false;
+    const m = openModal({
+      body: `<div style="text-align:center"><div class="confirm-ic" style="--c:${danger ? 'var(--danger)' : 'var(--accent)'};margin:0 auto 14px">${icon(ic)}</div>
+        <h3 style="font-size:20px">${title}</h3><p class="muted" style="margin-top:8px">${text || ''}</p></div>`,
+      foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${icon(ic)}${ok || t('confirm')}</button>`,
+    });
+    $('[data-ok]', m.el).onclick = () => { answered = true; res(true); m.close(); };
+    m.onClose = () => { if (!answered) res(false); };
+  });
+}
+function toast(msg, type = 'success') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.innerHTML = icon(type === 'error' ? 'alert' : type === 'info' ? 'info' : 'checkCircle') + `<span>${esc(msg)}</span>`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); }, 3000);
+}
+function busy(btn, on) {
+  if (!btn) return;
+  if (on) { btn._html = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
+  else { btn.disabled = false; if (btn._html) btn.innerHTML = btn._html; }
+}
+
+/* ---------- фото ---------- */
+const seenPhotos = new Set();
+function uploaderHtml(key, arr) {
+  return `<div class="uploader" data-up="${key}">${arr.map((u, i) => {
+    const fresh = seenPhotos.has(u) ? '' : 'fresh'; seenPhotos.add(u);
+    return `<div class="up-item ${fresh}"><img src="${esc(u)}" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${key}"><button type="button" class="rm" data-up-rm="${i}">${icon('x')}</button></div>`;
+  }).join('')}<label class="up-add">${icon('camera')}<span>${t('addPhoto')}</span><input type="file" accept="image/*" multiple></label></div>`;
+}
+function compress(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 1600, k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image')); };
+    img.src = url;
+  });
+}
+function bindUploaders(root, resolve) {
+  const rerender = (key) => { const box = $(`[data-up="${key}"]`, root); if (box) box.outerHTML = uploaderHtml(key, resolve(key)); };
+  root.addEventListener('change', async e => {
+    const inp = e.target;
+    if (inp.type !== 'file') return;
+    const key = inp.closest('[data-up]').dataset.up;
+    const files = [...inp.files];
+    inp.value = '';
+    for (const f of files) {
+      const box = $(`[data-up="${key}"]`, root);
+      const ph = document.createElement('div');
+      ph.className = 'up-item up-loading fresh';
+      ph.innerHTML = '<div class="spinner"></div>';
+      box.insertBefore(ph, $('.up-add', box));
+      try {
+        const data = await compress(f);
+        const { url } = await api('POST', '/upload', { data });
+        resolve(key).push(url);
+      } catch { toast(t('error'), 'error'); }
+      rerender(key);
+    }
+  });
+  root.addEventListener('click', e => {
+    const rm = e.target.closest('[data-up-rm]');
+    if (!rm) return;
+    const key = rm.closest('[data-up]').dataset.up;
+    resolve(key).splice(Number(rm.dataset.upRm), 1);
+    rerender(key);
+  });
+}
+function openLightbox(src, group) {
+  const list = [...new Set($$(`img[data-group="${CSS.escape(group)}"]`).map(i => i.dataset.src))];
+  let idx = Math.max(0, list.indexOf(src));
+  const lb = document.createElement('div');
+  lb.className = 'lightbox';
+  const draw = () => {
+    lb.innerHTML = `<img src="${esc(list[idx])}" alt="">
+      ${list.length > 1 ? `<button class="icon-btn lb-prev" data-lb="-1">${icon('back')}</button><button class="icon-btn lb-next" data-lb="1">${icon('back')}</button><div class="lb-count">${idx + 1} / ${list.length}</div>` : ''}
+      <button class="icon-btn lb-close" data-lb="x">${icon('x')}</button>`;
+  };
+  lb._step = (d) => { idx = (idx + d + list.length) % list.length; draw(); };
+  draw();
+  lb.addEventListener('click', e => {
+    const b = e.target.closest('[data-lb]');
+    if (!b) { if (e.target.tagName !== 'IMG') lb.remove(); return; }
+    if (b.dataset.lb === 'x') return lb.remove();
+    lb._step(Number(b.dataset.lb));
+  });
+  document.body.appendChild(lb);
+}
+
+/* ---------- редактор заказа ---------- */
+let draft = null;
+const newAction = () => ({ title: '', description: '', note: '', quantity: '', unit: '', workersNeeded: '', deadline: '', priority: 'normal', photos: [], assignees: [], _open: true, _new: true });
+function prioPick(val, ai) {
+  return `<div class="prio-pick">${['low', 'normal', 'high', 'urgent'].map(p => `<button type="button" class="pr-${p} ${val === p ? 'on' : ''}" data-prio="${p}" ${ai != null ? `data-ai="${ai}"` : ''}>${t('p_' + p)}</button>`).join('')}</div>`;
+}
+const v0 = (n) => n ? esc(n) : '';
+function fieldHtml(label, ic, attrs, value, opts = {}) {
+  const lab = `<label>${ic ? icon(ic) : ''}${label}${opts.req ? ' <span class="req">*</span>' : ''}</label>`;
+  if (opts.area) return `<div class="field ${opts.cls || ''}">${lab}<textarea class="input" rows="${opts.rows || 3}" ${attrs}>${esc(value)}</textarea></div>`;
+  return `<div class="field ${opts.cls || ''}">${lab}<input class="input" ${attrs} value="${value == null ? '' : esc(value)}"></div>`;
+}
+function actionsEditorHtml() {
+  if (!draft.actions.length) return `<div class="muted" style="text-align:center;padding:6px 0 2px">${t('noActions')}</div>`;
+  return draft.actions.map((a, i) => {
+    const fresh = a._new ? 'fresh' : ''; a._new = false;
+    const state = a.status === 'done' ? `<span class="badge st-done">${icon('check')}</span>`
+      : a.assignees && a.assignees.length ? `<span class="badge st-progress">${icon('users')}${a.assignees.length}</span>` : '';
+    const n = draft.actions.length;
+    return `<div class="act-editor ${a._open ? 'open' : ''} ${fresh}" data-ai="${i}">
+      <div class="ae-head" data-ed="toggle" data-ai="${i}">
+        <span class="a-num">${i + 1}</span>
+        <span class="t ${a.title ? '' : 'ph'}">${esc(a.title || t('actionTitle'))}</span>${state}
+        <button type="button" class="icon-btn" data-ed="up" data-ai="${i}" title="${t('moveUp')}" ${i === 0 ? 'disabled style="opacity:.35"' : ''}>${icon('arrowUp')}</button>
+        <button type="button" class="icon-btn" data-ed="down" data-ai="${i}" title="${t('moveDown')}" ${i === n - 1 ? 'disabled style="opacity:.35"' : ''}>${icon('arrowDown')}</button>
+        <button type="button" class="icon-btn danger" data-ed="rm" data-ai="${i}" title="${t('delete')}">${icon('trash')}</button>
+        ${icon('chevronDown', 'chev')}
+      </div>
+      <div class="ae-body"><div><div class="ae-inner">
+        ${fieldHtml(t('actionTitle'), '', `data-af="title" data-ai="${i}" id="ae-title-${i}" placeholder="${t('actionTitle')}"`, a.title, { req: true })}
+        <div class="grid-4">
+          ${fieldHtml(t('quantity'), 'hash', `type="number" min="0" step="any" inputmode="decimal" data-af="quantity" data-ai="${i}"`, v0(a.quantity))}
+          ${fieldHtml(t('unit'), '', `data-af="unit" data-ai="${i}" placeholder="${t('unitPh')}"`, a.unit)}
+          ${fieldHtml(t('workersNeeded'), 'users', `type="number" min="0" step="1" inputmode="numeric" data-af="workersNeeded" data-ai="${i}"`, v0(a.workersNeeded))}
+          ${fieldHtml(t('deadline'), 'calendar', `type="date" data-af="deadline" data-ai="${i}"`, a.deadline)}
+        </div>
+        <div class="field"><label>${icon('flag')}${t('priority')}</label>${prioPick(a.priority || 'normal', i)}</div>
+        <div class="grid-2">
+          ${fieldHtml(t('description'), 'file', `data-af="description" data-ai="${i}"`, a.description, { area: true })}
+          ${fieldHtml(t('note'), 'note', `data-af="note" data-ai="${i}"`, a.note, { area: true })}
+        </div>
+        <div class="field"><label>${icon('camera')}${t('photos')}</label>${uploaderHtml('ed-a-' + i, a.photos)}</div>
+      </div></div></div>
+    </div>`;
+  }).join('');
+}
+// Готовые цвета для заказа; любой другой можно выбрать через «Свой цвет».
+const COLORS = [['#f4f1ea', 'c_white'], ['#d8c3a0', 'c_beige'], ['#8b8b8b', 'c_gray'], ['#1f1f1f', 'c_black'], ['#7a4b2a', 'c_brown'],
+  ['#1f5c4b', 'c_green'], ['#2d4a78', 'c_blue'], ['#d9a21b', 'c_yellow'], ['#c4522b', 'c_terracotta'], ['#8e2f3c', 'c_burgundy']];
+const presetName = (hx) => { const c = COLORS.find(x => x[0] === hx); return c ? t(c[1]) : ''; };
+function colorPickHtml(cur) {
+  const custom = cur && !COLORS.some(c => c[0] === cur);
+  return `<button type="button" class="sw-none ${cur ? '' : 'on'}" data-color="" title="${t('noColor')}" aria-label="${t('noColor')}" aria-pressed="${!cur}">${icon('x')}</button>
+    ${COLORS.map(([hx, k]) => `<button type="button" class="swatch ${cur === hx ? 'on' : ''}" style="--sw:${hx}" data-color="${hx}" title="${t(k)}" aria-label="${t(k)}" aria-pressed="${cur === hx}">${icon('check')}</button>`).join('')}
+    <label class="swatch custom ${custom ? 'on' : ''}" style="--sw:${custom ? cur : 'transparent'}" title="${t('customColor')}">${icon(custom ? 'check' : 'plus')}<input type="color" id="ed-color" value="${custom ? cur : '#888888'}" aria-label="${t('customColor')}"></label>`;
+}
+function sizePick(val) {
+  return `<div class="prio-pick size-pick">${['small', 'medium', 'large'].map(z => `<button type="button" class="${val === z ? 'on' : ''}" data-size="${z}" aria-pressed="${val === z}">${t('size_' + z)}</button>`).join('')}</div>`;
+}
+function editorBody() {
+  const d = draft;
+  return `<div class="form-sec"><h4>${icon('file')}${t('sec_main')}</h4>
+      ${fieldHtml(t('orderTitle'), '', `id="ed-title" data-f="title" placeholder="${t('orderTitle')}" autofocus`, d.title, { req: true })}
+      <div class="grid-3">
+        ${fieldHtml(t('client'), 'user', 'data-f="client"', d.client)}
+        ${fieldHtml(t('contact'), 'phone', 'data-f="contact" inputmode="tel"', d.contact)}
+        ${fieldHtml(t('address'), 'mapPin', 'data-f="address"', d.address)}
+      </div></div>
+    <div class="form-sec"><h4>${icon('layers')}${t('sec_params')}</h4>
+      <div class="grid-4">
+        ${fieldHtml(t('quantity'), 'hash', 'type="number" min="0" step="any" inputmode="decimal" data-f="quantity"', v0(d.quantity))}
+        ${fieldHtml(t('unit'), '', `data-f="unit" placeholder="${t('unitPh')}"`, d.unit)}
+        ${fieldHtml(t('price'), 'wallet', 'type="number" min="0" step="any" inputmode="decimal" data-f="price"', v0(d.price))}
+        ${fieldHtml(t('deadline'), 'calendar', 'type="date" data-f="deadline"', d.deadline)}
+      </div>
+      <div class="field"><label>${icon('flag')}${t('priority')}</label>${prioPick(d.priority || 'normal')}</div></div>
+    <div class="form-sec"><h4>${icon('palette')}${t('sec_look')}</h4>
+      <div class="field"><label>${t('color')}</label><div class="color-pick" id="color-pick">${colorPickHtml(d.color)}</div></div>
+      <div class="grid-2">
+        ${fieldHtml(t('colorName'), '', `id="ed-colorName" data-f="colorName" placeholder="${t('colorNamePh')}"`, d.colorName)}
+        <div class="field"><label>${icon('maximize')}${t('size')}</label>${sizePick(d.size)}</div>
+      </div></div>
+    <div class="form-sec"><h4>${icon('note')}${t('sec_desc')}</h4>
+      <div class="grid-2">
+        ${fieldHtml(t('description'), '', 'data-f="description"', d.description, { area: true, rows: 4 })}
+        ${fieldHtml(t('note'), '', 'data-f="note"', d.note, { area: true, rows: 4 })}
+      </div></div>
+    <div class="form-sec"><h4>${icon('image')}${t('sec_photos')}</h4>${uploaderHtml('ed-order', d.photos)}</div>
+    <div class="form-sec"><h4>${icon('list')}${t('sec_actions')}<small>${t('actionsHint')}</small></h4>
+      <div class="act-editors" id="act-editors">${actionsEditorHtml()}</div>
+      <button type="button" class="add-action" data-ed="add">${icon('plus')}${t('addAction')}</button></div>`;
+}
+function openOrderEditor(orig) {
+  draft = orig ? JSON.parse(JSON.stringify(orig)) : { title: '', client: '', contact: '', address: '', quantity: '', unit: '', price: '', deadline: '', priority: 'normal', color: '', colorName: '', size: '', description: '', note: '', photos: [], actions: [] };
+  draft.actions.forEach(a => { a._open = false; });
+  if (!orig) draft.actions.push(newAction());
+  [...draft.photos, ...draft.actions.flatMap(a => a.photos)].forEach(u => seenPhotos.add(u));
+
+  const m = openModal({
+    wide: true, sticky: true, ic: orig ? 'edit' : 'plus',
+    title: orig ? t('editOrder') : t('newOrder'),
+    body: editorBody(),
+    foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn btn-primary" data-save>${icon('check')}${t('save')}</button>`,
+  });
+  const root = m.el;
+  const rerenderActs = () => { $('#act-editors', root).innerHTML = actionsEditorHtml(); };
+  bindUploaders(root, key => key === 'ed-order' ? draft.photos : draft.actions[Number(key.slice(5))].photos);
+
+  root.addEventListener('input', e => {
+    const el = e.target;
+    if (el.dataset.f) { draft[el.dataset.f] = el.value; if (el.id === 'ed-title') el.classList.remove('err'); }
+    if (el.dataset.af) {
+      const i = Number(el.dataset.ai);
+      draft.actions[i][el.dataset.af] = el.value;
+      if (el.dataset.af === 'title') {
+        const tt = $(`.act-editor[data-ai="${i}"] .ae-head .t`, root);
+        tt.textContent = el.value || t('actionTitle');
+        tt.classList.toggle('ph', !el.value);
+      }
+    }
+  });
+  // цвет: при выборе готового цвета подставляем его название, если пользователь не вписал своё
+  const setColor = (hx) => {
+    const nameEl = $('#ed-colorName', root);
+    if (!draft.colorName || draft.colorName === presetName(draft.color)) { draft.colorName = presetName(hx); nameEl.value = draft.colorName; }
+    draft.color = hx;
+    $('#color-pick', root).innerHTML = colorPickHtml(hx);
+  };
+  root.addEventListener('change', e => { if (e.target.id === 'ed-color') setColor(e.target.value.toLowerCase()); });
+  root.addEventListener('click', async e => {
+    const sw = e.target.closest('[data-color]');
+    if (sw) { setColor(sw.dataset.color); if (!sw.dataset.color) { draft.colorName = ''; $('#ed-colorName', root).value = ''; } return; }
+    const sz = e.target.closest('[data-size]');
+    if (sz) {
+      draft.size = draft.size === sz.dataset.size ? '' : sz.dataset.size; // повторное нажатие снимает выбор
+      $$('button', sz.parentElement).forEach(b => { const on = b.dataset.size === draft.size; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      return;
+    }
+    const pr = e.target.closest('[data-prio]');
+    if (pr) {
+      const p = pr.dataset.prio;
+      if (pr.dataset.ai != null) draft.actions[Number(pr.dataset.ai)].priority = p; else draft.priority = p;
+      $$('button', pr.parentElement).forEach(b => b.classList.toggle('on', b === pr));
+      return;
+    }
+    const ed = e.target.closest('[data-ed]');
+    if (!ed) return;
+    const i = Number(ed.dataset.ai);
+    const kind = ed.dataset.ed;
+    if (kind === 'add') {
+      draft.actions.forEach(a => { a._open = false; });
+      draft.actions.push(newAction());
+      $$('.act-editor', root).forEach(x => x.classList.remove('open'));
+      setTimeout(() => {
+        rerenderActs();
+        const last = draft.actions.length - 1;
+        const inp = $(`#ae-title-${last}`, root);
+        if (inp) { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => inp.focus({ preventScroll: true }), 350); }
+      }, 160);
+    } else if (kind === 'toggle') {
+      const a = draft.actions[i];
+      a._open = !a._open;
+      ed.parentElement.classList.toggle('open', a._open);
+    } else if (kind === 'up' || kind === 'down') {
+      const j = kind === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= draft.actions.length) return;
+      [draft.actions[i], draft.actions[j]] = [draft.actions[j], draft.actions[i]];
+      rerenderActs();
+    } else if (kind === 'rm') {
+      const a = draft.actions[i];
+      if (a.id && (a.status === 'done' || (a.assignees && a.assignees.length))) {
+        if (!await confirmBox({ title: t('delete') + '?', text: a.title })) return;
+      }
+      const box = ed.closest('.act-editor');
+      box.classList.add('removing');
+      setTimeout(() => { draft.actions.splice(i, 1); rerenderActs(); }, 260);
+    }
+  });
+  $('[data-save]', root).onclick = async (e) => {
+    const title = $('#ed-title', root);
+    if (!draft.title.trim()) {
+      title.classList.add('err', 'shake'); title.focus();
+      setTimeout(() => title.classList.remove('shake'), 500);
+      toast(t('titleRequired'), 'error');
+      return;
+    }
+    const payload = {
+      ...draft, createdBy: S.role,
+      actions: draft.actions
+        .filter(a => (a.title || '').trim() || (a.description || '').trim() || a.photos.length || a.id)
+        .map(a => ({ id: a.id, title: (a.title || '').trim() || t('untitled'), description: a.description, note: a.note, quantity: a.quantity, unit: a.unit, workersNeeded: a.workersNeeded, deadline: a.deadline, priority: a.priority, photos: a.photos })),
+    };
+    const btn = e.currentTarget;
+    busy(btn, true);
+    try {
+      const res = orig ? await api('PUT', '/orders/' + orig.id, payload) : await api('POST', '/orders', payload);
+      m.close();
+      toast(orig ? t('orderSaved') : t('orderCreated'));
+      S.view = 'order'; S.orderId = res.id;
+      await load(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); }
+  };
+}
+
+/* ---------- прочие окна ---------- */
+function openOrderInfo(o) {
+  openModal({
+    ic: 'box', title: `#${o.number} · ${esc(o.title)}`,
+    body: `${infoRows(o)}${o.description || o.note ? `<div style="margin-top:18px">${descHtml(o)}</div>` : ''}${o.photos.length ? `<div style="margin-top:18px">${gallery(o.photos, 'oi-' + o.id)}</div>` : ''}`,
+    foot: `<button class="btn" data-close>${t('close')}</button>`,
+  });
+}
+function openAddWorker() {
+  const m = openModal({
+    ic: 'userPlus', title: t('addWorker'),
+    body: `<div style="display:flex;flex-direction:column;gap:14px">
+      ${fieldHtml(t('name'), 'user', 'id="aw-name" autofocus autocomplete="off"', '', { req: true })}
+      ${fieldHtml(t('position'), 'briefcase', 'id="aw-pos" autocomplete="off"', '')}
+      ${fieldHtml(t('phone'), 'phone', 'id="aw-phone" inputmode="tel" autocomplete="off"', '')}</div>`,
+    foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn btn-primary" data-ok>${icon('check')}${t('create')}</button>`,
+  });
+  const submit = async (e) => {
+    const name = $('#aw-name', m.el);
+    if (!name.value.trim()) { name.classList.add('err', 'shake'); setTimeout(() => name.classList.remove('shake'), 500); toast(t('nameRequired'), 'error'); return; }
+    const btn = $('[data-ok]', m.el); busy(btn, true);
+    try {
+      await api('POST', '/workers', { name: name.value, position: $('#aw-pos', m.el).value, phone: $('#aw-phone', m.el).value });
+      m.close(); toast(t('workerAdded')); load(false);
+    } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); }
+  };
+  $('[data-ok]', m.el).onclick = submit;
+  m.el.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+}
+function openFinish(id) {
+  const f = findAct(id);
+  if (!f) return;
+  const fd = { photos: [] };
+  const m = openModal({
+    ic: 'checkCircle', title: t('finishTitle'),
+    body: `<div style="padding:14px 16px;border-radius:14px;background:var(--surface-2);margin-bottom:18px">
+        <div class="a-order">${icon('box')}#${f.o.number} · ${esc(f.o.title)}</div><div class="a-title">${esc(f.a.title)}</div></div>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        ${fieldHtml(t('finishComment'), 'message', `id="fin-c" placeholder="${t('finishCommentPh')}"`, '', { area: true })}
+        <div class="field"><label>${icon('camera')}${t('finishPhotos')}</label>${uploaderHtml('fin', fd.photos)}</div>
+      </div>`,
+    foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn btn-success" data-ok>${icon('check')}${t('finishConfirm')}</button>`,
+  });
+  bindUploaders(m.el, () => fd.photos);
+  $('[data-ok]', m.el).onclick = async (e) => {
+    const btn = e.currentTarget; busy(btn, true);
+    try {
+      await api('POST', `/actions/${id}/finish`, { workerId: S.workerId, comment: $('#fin-c', m.el).value, photos: fd.photos });
+      m.close(); celebrate(); load(true);
+    } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); load(true); }
+  };
+}
+function celebrate() {
+  const ov = document.createElement('div');
+  ov.className = 'success-overlay';
+  ov.innerHTML = `<div class="success-box"><svg viewBox="0 0 130 130"><circle class="disc" cx="65" cy="65" r="52"/><circle cx="65" cy="65" r="60"/><path d="M42 66 l15 15 l31 -32"/></svg><h3>${t('finishedOk')}</h3></div>`;
+  document.body.appendChild(ov);
+  setTimeout(() => { ov.classList.add('out'); setTimeout(() => ov.remove(), 300); }, 1300);
+}
+
+/* ---------- тема ---------- */
+function toggleTheme(btn) {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  const apply = () => {
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('of_theme', next);
+    $$('.theme-btn').forEach(b => { b.innerHTML = icon(next === 'dark' ? 'sun' : 'moon'); });
+  };
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const r = btn.getBoundingClientRect();
+    document.documentElement.style.setProperty('--vt-x', r.left + r.width / 2 + 'px');
+    document.documentElement.style.setProperty('--vt-y', r.top + r.height / 2 + 'px');
+    document.startViewTransition(apply);
+  } else apply();
+}
+
+/* ---------- действия по клику ---------- */
+function go(v, extra = {}) {
+  Object.assign(S, { view: v, q: '' }, extra);
+  render(false);
+  window.scrollTo({ top: 0 });
+}
+async function doAct(id, op, okMsg) {
+  try {
+    await api('POST', `/actions/${id}/${op}`, { workerId: S.workerId });
+    if (okMsg) toast(okMsg, op === 'leave' ? 'info' : 'success');
+  } catch (err) { toast(t('error') + ': ' + err.message, 'error'); }
+  load(true);
+}
+const ACTS = {
+  role: (el) => { S.role = el.dataset.v; localStorage.setItem('of_role', S.role); S.view = null; S.pickNew = false; render(false); load(true); },
+  logout: () => {
+    S.role = null; S.view = null; S.q = '';
+    localStorage.removeItem('of_role');
+    render(false);
+  },
+  'pick-worker': (el) => { S.workerId = el.dataset.id; localStorage.setItem('of_worker', S.workerId); S.view = null; render(false); },
+  'pick-new': () => { S.pickNew = true; render(true); setTimeout(() => $('#nw-name')?.focus(), 50); },
+  'pick-cancel': () => { S.pickNew = false; render(true); },
+  'pick-create': async (el) => {
+    const name = $('#nw-name');
+    if (!name.value.trim()) { name.classList.add('err', 'shake'); setTimeout(() => name.classList.remove('shake'), 500); toast(t('nameRequired'), 'error'); return; }
+    busy(el, true);
+    try {
+      const w = await api('POST', '/workers', { name: name.value, position: $('#nw-pos').value });
+      S.workerId = w.id; localStorage.setItem('of_worker', w.id); S.pickNew = false; S.view = null;
+      S.db.workers.push(w); render(false);
+    } catch (err) { busy(el, false); toast(t('error') + ': ' + err.message, 'error'); }
+  },
+  nav: (el) => go(el.dataset.v, { orderId: null }),
+  lang: (el) => {
+    const seg = el.closest('.seg');
+    $$('button', seg).forEach(b => b.classList.toggle('on', b === el));
+    placeThumb(seg);
+    S.lang = el.dataset.v; localStorage.setItem('of_lang', S.lang);
+    setTimeout(() => render(true), 260);
+  },
+  theme: (el) => toggleTheme(el),
+  'new-order': () => { if (isBoss()) openOrderEditor(null); },
+  'open-order': (el) => go('order', { orderId: el.dataset.id, gi: 0 }),
+  gal: (el) => setGal(S.gi + Number(el.dataset.d)),
+  'gal-pick': (el) => setGal(Number(el.dataset.k)),
+  'edit-order': (el) => { if (!isBoss()) return; const o = S.db.orders.find(x => x.id === el.dataset.id); if (o) openOrderEditor(o); },
+  'delete-order': async (el) => {
+    if (S.role !== 'director') return toast(t('onlyDirector'), 'error');
+    if (!await confirmBox({ title: t('confirmDeleteOrder'), text: t('confirmDeleteOrderSub'), ok: t('delete') })) return;
+    await api('DELETE', '/orders/' + el.dataset.id);
+    toast(t('orderDeleted'));
+    S.view = 'orders'; S.orderId = null; load(false);
+  },
+  reopen: (el) => doAct(el.dataset.id, 'reopen', t('reopened')),
+  take: (el) => { busy(el, true); doAct(el.dataset.id, 'join', t('joinedOk')); },
+  leave: (el) => doAct(el.dataset.id, 'leave', t('leftOk')),
+  finish: (el) => openFinish(el.dataset.id),
+  'order-info': (el) => { const o = S.db.orders.find(x => x.id === el.dataset.id); if (o) openOrderInfo(o); },
+  'add-worker': () => openAddWorker(),
+  'del-worker': async (el) => {
+    if (!await confirmBox({ title: t('confirmDeleteWorker'), text: t('confirmDeleteWorkerSub'), ok: t('delete') })) return;
+    await api('DELETE', '/workers/' + el.dataset.id);
+    toast(t('workerDeleted')); load(true);
+  },
+  prio: (el) => { S.prio = el.dataset.v; $('#prio-list').innerHTML = prioListHtml(); $('#orders-list').innerHTML = ordersListHtml(); },
+  'task-filter': (el) => { S.taskFilter = el.dataset.v; $('#chips').innerHTML = taskChips(); $('#tasks-list').innerHTML = tasksListHtml(); },
+  lightbox: (el) => openLightbox(el.dataset.src, el.dataset.group),
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = ACTS[el.dataset.act];
+  if (fn) fn(el, e);
+});
+// волна при нажатии
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest('.btn, .icon-btn, .chip, .nav-item, .role-card, .person-card');
+  if (!b) return;
+  const r = b.getBoundingClientRect(), size = Math.max(r.width, r.height);
+  const s = document.createElement('span');
+  s.className = 'ripple';
+  s.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
+  if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+  b.style.overflow = 'hidden';
+  b.appendChild(s);
+  setTimeout(() => s.remove(), 650);
+});
+// подсветка за курсором на карточках ролей
+document.addEventListener('pointermove', e => {
+  const c = e.target.closest && e.target.closest('.role-card');
+  if (!c) return;
+  const r = c.getBoundingClientRect();
+  c.style.setProperty('--mx', e.clientX - r.left + 'px');
+  c.style.setProperty('--my', e.clientY - r.top + 'px');
+});
+document.addEventListener('input', e => {
+  if (e.target.id !== 'q') return;
+  S.q = e.target.value;
+  if ($('#orders-list')) $('#orders-list').innerHTML = ordersListHtml();
+  if ($('#tasks-list')) $('#tasks-list').innerHTML = tasksListHtml();
+});
+document.addEventListener('keydown', e => {
+  const lb = $('.lightbox');
+  if (lb) {
+    if (e.key === 'Escape') lb.remove();
+    if (e.key === 'ArrowLeft') lb._step(-1);
+    if (e.key === 'ArrowRight') lb._step(1);
+    return;
+  }
+  if (e.key === 'Escape') {
+    const ms = $$('.modal-back:not(.closing)');
+    if (ms.length) ms[ms.length - 1]._close();
+  }
+  if (e.key === 'Enter' && (e.target.id === 'nw-name' || e.target.id === 'nw-pos')) ACTS['pick-create']($('[data-act="pick-create"]'));
+});
+document.addEventListener('change', e => {
+  if (e.target.id !== 'sort') return;
+  S.sort = e.target.value;
+  $('#orders-list').innerHTML = ordersListHtml();
+  $('#sort')?.focus();
+});
+window.addEventListener('resize', () => $$('.seg').forEach(s => placeThumb(s, true)));
+
+/* ---------- старт ---------- */
+render(false);
+load(false);
+connect();
