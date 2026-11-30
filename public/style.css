@@ -1118,3 +1118,16 @@ button.tg-from:hover { text-decoration: underline; }
 .tg-person-rows span { display: flex; flex-direction: column; min-width: 0; }
 .tg-person-rows b { font-weight: 500; overflow-wrap: anywhere; }
 .tg-person-rows small { font-size: 12.5px; color: var(--muted); }
+
+/* новый работник: логин и пароль */
+.pw-wrap.aw-pw { display: flex; gap: 8px; align-items: center; }
+.pw-wrap.aw-pw .input { flex: 1; min-width: 0; padding-right: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .03em; }
+.pw-wrap.aw-pw .btn { flex: none; height: 40px; }
+.field small.muted { font-size: 12.5px; margin-top: 4px; }
+.aw-err { min-height: 18px; margin: -4px 0 0; font-size: 13px; color: var(--danger); }
+.aw-err:empty { display: none; }
+.aw-done { display: flex; flex-direction: column; gap: 12px; }
+.aw-creds { display: grid; gap: 1px; border-radius: 10px; overflow: hidden; background: var(--border); border: 1px solid var(--border); }
+.aw-creds > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 11px 14px; background: var(--surface-2); }
+.aw-creds small { font-size: 12.5px; color: var(--muted); }
+.aw-creds b { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; text-align: right; user-select: all; }

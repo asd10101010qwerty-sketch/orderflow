@@ -785,8 +785,9 @@ function actionCard(o, a, idx, mode, i, showOrder) {
 /* ---------- работники (директор / зам) ---------- */
 function viewWorkers() {
   const acts = allActions();
-  return `<div class="page-head anim"><div><h1>${t('workers')}</h1><p>${t('workersSub')}</p></div></div>
-    ${!S.db.workers.length ? emptyState('users', t('noWorkers'), t('noWorkersSub')) : `<div class="workers-grid">${S.db.workers.map((w, i) => {
+  return `<div class="page-head anim"><div><h1>${t('workers')}</h1><p>${t('workersSub')}</p></div>
+      <button class="btn btn-primary btn-lg" data-act="add-worker">${icon('userPlus')}${t('addWorker')}</button></div>
+    ${!S.db.workers.length ? emptyState('users', t('noWorkers'), t('noWorkersSub'), `<button class="btn btn-primary" data-act="add-worker">${icon('userPlus')}${t('addWorker')}</button>`) : `<div class="workers-grid">${S.db.workers.map((w, i) => {
       const doing = acts.filter(x => x.a.status !== 'done' && x.a.assignees.some(y => y.workerId === w.id));
       const done = acts.filter(x => x.a.status === 'done' && x.a.assignees.some(y => y.workerId === w.id)).length;
       return `<div class="card worker-card anim" style="--i:${i + 1}">
@@ -1449,26 +1450,66 @@ function openProfile() {
     } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); }
   };
 }
+function genPassword() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const r = crypto.getRandomValues(new Uint32Array(8));
+  return [...r].map(n => abc[n % abc.length]).join('');
+}
+// Новый работник: только логин и пароль. Имя, фото и должность работник заполнит сам в «Изменить профиль».
 function openAddWorker() {
   const m = openModal({
     ic: 'userPlus', title: t('addWorker'),
-    body: `<div style="display:flex;flex-direction:column;gap:14px">
-      ${fieldHtml(t('name'), 'user', 'id="aw-name" autofocus autocomplete="off"', '', { req: true })}
-      ${fieldHtml(t('position'), 'briefcase', 'id="aw-pos" autocomplete="off"', '')}
-      ${fieldHtml(t('phone'), 'phone', 'id="aw-phone" inputmode="tel" autocomplete="off"', '')}</div>`,
+    body: `<form id="aw-form" novalidate style="display:flex;flex-direction:column;gap:14px">
+      <p class="muted" style="margin-top:-4px">${t('newWorkerSub')}</p>
+      <div class="field"><label for="aw-login">${icon('user')}${t('loginLabel')} <span class="req">*</span></label>
+        <input class="input" id="aw-login" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${t('loginPh')}" autofocus></div>
+      <div class="field"><label for="aw-pass">${icon('lock')}${t('password')} <span class="req">*</span></label>
+        <div class="pw-wrap aw-pw"><input class="input" id="aw-pass" type="text" autocomplete="new-password" spellcheck="false" value="${genPassword()}">
+          <button type="button" class="btn btn-sm" data-gen>${t('genPw')}</button></div>
+        <small class="muted">${t('pwMin')}</small></div>
+      <p class="aw-err" id="aw-err" role="alert"></p>
+    </form>`,
     foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn btn-primary" data-ok>${icon('check')}${t('create')}</button>`,
   });
-  const submit = async (e) => {
-    const name = $('#aw-name', m.el);
-    if (!name.value.trim()) { name.classList.add('err', 'shake'); setTimeout(() => name.classList.remove('shake'), 500); toast(t('nameRequired'), 'error'); return; }
-    const btn = $('[data-ok]', m.el); busy(btn, true);
+  const login = $('#aw-login', m.el), pass = $('#aw-pass', m.el), err = $('#aw-err', m.el);
+  const showErr = (msg, el) => { err.textContent = msg; if (el) { el.classList.add('err', 'shake'); setTimeout(() => el.classList.remove('shake'), 500); el.focus(); } };
+  $('[data-gen]', m.el).onclick = () => { pass.value = genPassword(); pass.classList.remove('err'); };
+  [login, pass].forEach(el => el.addEventListener('input', () => { el.classList.remove('err'); err.textContent = ''; }));
+  const submit = async () => {
+    const btn = $('[data-ok]', m.el);
+    if (btn.disabled) return;
+    if (login.value.trim().length < 3) return showErr(t('badLogin'), login);
+    if (pass.value.length < 6) return showErr(t('pwMin'), pass);
+    busy(btn, true);
     try {
-      await api('POST', '/workers', { name: name.value, position: $('#aw-pos', m.el).value, phone: $('#aw-phone', m.el).value });
-      m.close(); toast(t('workerAdded')); load(false);
-    } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); }
+      const r = await api('POST', '/accounts', { login: login.value, password: pass.value });
+      load(false);
+      showCreated(m, r.login, pass.value);
+    } catch (e) {
+      busy(btn, false);
+      if (e.status === 409) showErr(t('loginTaken'), login);
+      else if (e.message === 'bad_login') showErr(t('badLogin'), login);
+      else if (e.message === 'bad_password') showErr(t('pwMin'), pass);
+      else showErr(t('error') + ': ' + e.message);
+    }
   };
   $('[data-ok]', m.el).onclick = submit;
-  m.el.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+  $('#aw-form', m.el).addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+  m.el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); } });
+}
+// после создания — данные для входа, которые нужно передать работнику
+function showCreated(m, login, pw) {
+  const text = `${location.origin}\n${t('loginLabel')}: ${login}\n${t('password')}: ${pw}`;
+  $('.modal-head h3', m.el).textContent = t('workerCreated');
+  $('.modal-body', m.el).innerHTML = `<div class="aw-done">
+    <p>${t('giveToWorker')}</p>
+    <div class="aw-creds"><div><small>${t('siteLabel')}</small><b>${esc(location.host)}</b></div><div><small>${t('loginLabel')}</small><b>${esc(login)}</b></div><div><small>${t('password')}</small><b>${esc(pw)}</b></div></div>
+    <p class="muted">${t('workerFillsProfile')}</p></div>`;
+  $('.modal-foot', m.el).innerHTML = `<button class="btn" data-copy>${icon('copy')}${t('copy')}</button><button class="btn btn-primary" data-close>${icon('check')}${t('done')}</button>`;
+  $('[data-copy]', m.el).onclick = async () => {
+    try { await navigator.clipboard.writeText(text); toast(t('credsCopied')); }
+    catch { const r = document.createRange(); r.selectNodeContents($('.aw-creds', m.el)); getSelection().removeAllRanges(); getSelection().addRange(r); toast(t('copyManual'), 'info'); }
+  };
 }
 function openFinish(id) {
   const f = findAct(id);
