@@ -1131,3 +1131,46 @@ button.tg-from:hover { text-decoration: underline; }
 .aw-creds > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 11px 14px; background: var(--surface-2); }
 .aw-creds small { font-size: 12.5px; color: var(--muted); }
 .aw-creds b { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; text-align: right; user-select: all; }
+
+/* ---------- меню «три полоски» (телефон) ---------- */
+.desk-only { display: contents; }
+.menu-btn .ic { width: 22px; height: 22px; }
+.drawer { display: none; }
+@media (max-width: 860px) {
+  .desk-only { display: none !important; }
+  .topbar { gap: 6px; padding: 0 10px 0 6px; }
+  .menu-btn { width: 42px; height: 42px; }
+  .topbar .live span { display: none; }
+  .drawer { display: block; position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+  .drawer.open { pointer-events: auto; }
+  .drawer-back { position: absolute; inset: 0; background: rgba(0,0,0,.45); opacity: 0; transition: opacity .25s ease; }
+  .drawer.open .drawer-back { opacity: 1; }
+  .drawer-panel { position: absolute; top: 0; bottom: 0; left: 0; width: min(86vw, 330px); display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-lg);
+    transform: translateX(-102%); transition: transform .28s var(--ease); overflow-y: auto; overscroll-behavior: contain;
+    padding: calc(10px + env(safe-area-inset-top)) 10px calc(16px + env(safe-area-inset-bottom)); }
+  .drawer.open .drawer-panel { transform: none; }
+  .drawer-head { display: flex; align-items: flex-start; gap: 6px; padding: 6px 2px 14px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+  .drawer-me { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px; border-radius: 10px; text-align: left; }
+  .drawer-me:hover { background: var(--hover); }
+  .drawer-me .avatar { width: 48px; height: 48px; box-shadow: none; }
+  .drawer-me > span:last-child { min-width: 0; display: flex; flex-direction: column; }
+  .drawer-me b { font-size: 16px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-me small { font-size: 12.5px; color: var(--muted); }
+  .drawer-nav { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .drawer-nav .nav-item { height: 46px; padding: 0 12px; font-size: 15px; gap: 14px; }
+  .drawer-nav .nav-item .ic { width: 21px; height: 21px; }
+  .drawer-sec { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; }
+  .drawer-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: var(--r-sm); font-size: 15px; font-weight: 500; text-align: left; color: var(--text); }
+  button.drawer-row:hover { background: var(--hover); }
+  .drawer-row > .ic { width: 21px; height: 21px; color: var(--muted); flex: none; }
+  .drawer-row > span { flex: 1; min-width: 0; }
+  .drawer-row .seg { flex: none; }
+  .drawer-row.danger, .drawer-row.danger > .ic { color: var(--danger); }
+  .switch { position: relative; flex: none; width: 44px; height: 26px; border-radius: 13px; background: var(--border-2); transition: background .2s; }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s var(--ease); }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(18px); }
+  body.drawer-lock { overflow: hidden; }
+  .bottom-nav .nav-item { font-size: 11px; padding: 6px 2px; }
+}
+@media (prefers-reduced-motion: reduce) { .drawer-panel, .drawer-back { transition: none; } }

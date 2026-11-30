@@ -242,6 +242,7 @@ function render(calm = false) {
   if (focus) { const el = document.getElementById(focus.id); if (el) { el.focus(); try { el.setSelectionRange(focus.s, focus.e); } catch {} } }
   afterRender(calm);
   chatAfterRender(chatScroll);
+  document.body.classList.toggle('drawer-lock', !!S.drawer && !!$('#drawer'));
 }
 function afterRender(calm) {
   $$('.seg').forEach(seg => placeThumb(seg, true));
@@ -476,23 +477,65 @@ function meCard() {
   const sub = S.role === 'worker' || S.profile.name ? t('role_' + S.role) : 'OrderFlow';
   return `<button class="me-btn" data-act="profile" title="${t('editProfile')}">${myAvatar()}<div><div class="name">${esc(myName())}</div><div class="sub">${sub}</div></div></button>`;
 }
+/* ---------- меню «три полоски» (телефон) ---------- */
+const MOBILE_NAV = {
+  director: ['work', 'orders', 'chat', 'workers'],
+  deputy: ['work', 'orders', 'chat', 'workers'],
+  worker: ['orders', 'tasks', 'chat', 'cabinet'],
+};
+function drawerHtml(items, item) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  return `<div class="drawer ${S.drawer ? 'open' : ''}" id="drawer" ${S.drawer ? '' : 'inert'} aria-hidden="${!S.drawer}">
+    <div class="drawer-back" data-act="drawer-close"></div>
+    <div class="drawer-panel" role="dialog" aria-modal="true" aria-label="${t('menu')}">
+      <div class="drawer-head">
+        <button class="drawer-me" data-act="drawer-profile">${myAvatar('lg')}<span><b>${esc(myName())}</b><small>${t('role_' + S.role)} · ${t('editProfile')}</small></span></button>
+        <button class="icon-btn" data-act="drawer-close" aria-label="${t('close')}">${icon('x')}</button>
+      </div>
+      <nav class="drawer-nav">${items.map(item).join('')}</nav>
+      <div class="drawer-sec">
+        <div class="drawer-row">${icon('globe')}<span>${t('language')}</span>${langSeg()}</div>
+        <button class="drawer-row" data-act="drawer-theme" role="switch" aria-checked="${dark}">${icon(dark ? 'moon' : 'sun')}<span>${t('darkTheme')}</span><i class="switch ${dark ? 'on' : ''}"></i></button>
+        ${APP_MODE ? '' : `<button class="drawer-row" data-act="drawer-install">${icon('download')}<span>${t('installApp')}</span>${icon('chevronRight')}</button>`}
+        <button class="drawer-row danger" data-act="logout">${icon('logout')}<span>${t('logout')}</span></button>
+      </div>
+    </div>
+  </div>`;
+}
+function setDrawer(open) {
+  S.drawer = open;
+  const d = $('#drawer');
+  if (!d) return;
+  d.classList.toggle('open', open);
+  d.setAttribute('aria-hidden', String(!open));
+  if (open) d.removeAttribute('inert'); else d.setAttribute('inert', '');
+  document.body.classList.toggle('drawer-lock', open);
+  $$('.menu-btn').forEach(b => b.setAttribute('aria-expanded', String(open)));
+  if (open) setTimeout(() => { const f = $('.drawer-me', d); if (f) f.focus(); }, 60);
+  else { const b = $('.menu-btn'); if (b && d.contains(document.activeElement)) b.focus(); }
+}
 function viewShell() {
   allowedView();
   const cur = S.view === 'order' ? 'orders' : S.view;
-  const nav = navItems().map(([v, ic, label, count]) => `<button class="nav-item ${cur === v ? 'active' : ''}" data-act="nav" data-v="${v}">${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`).join('');
+  const item = ([v, ic, label, count]) => `<button class="nav-item ${cur === v ? 'active' : ''}" data-act="nav" data-v="${v}" ${cur === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`;
+  const items = navItems();
+  const nav = items.map(item).join('');
+  // на телефоне внизу — 4 главных раздела, остальное в меню «три полоски»
+  const bottom = items.filter(([v]) => MOBILE_NAV[S.role].includes(v)).map(item).join('');
   return `<div class="shell">
     <aside class="sidebar">${brand()}${nav}<div class="me-card">${meCard()}<button class="icon-btn danger" data-act="logout" title="${t('logout')}">${icon('logout')}</button></div></aside>
     <main class="main">
       <header class="topbar">
+        <button class="icon-btn menu-btn mobile-only" data-act="drawer" aria-label="${t('menu')}" aria-expanded="${!!S.drawer}" aria-controls="drawer">${icon('menu')}</button>
         <div class="mobile-brand">${brand()}</div>
         <div class="spacer"></div>
-        ${liveHtml()}${langSeg()}${themeBtn()}
+        ${liveHtml()}<span class="desk-only top-tools">${langSeg()}${themeBtn()}</span>
         <button class="me-mini mobile-only" data-act="profile" aria-label="${t('editProfile')}">${myAvatar('sm')}</button>
-        <button class="icon-btn danger mobile-only" data-act="logout" title="${t('logout')}">${icon('logout')}</button>
       </header>
       <div class="page ${S.view === 'chat' ? 'page-chat' : ''}">${pageHtml()}</div>
     </main>
-    <nav class="bottom-nav">${nav}</nav>
+    <nav class="bottom-nav" aria-label="${t('menu')}">${bottom}</nav>
+    ${drawerHtml(items, item)}
   </div>`;
 }
 function pageHtml() {
@@ -1601,7 +1644,19 @@ const ACTS = {
     b.setAttribute('aria-label', S.showPw ? t('hidePw') : t('showPw'));
     inp.focus();
   },
-  nav: (el) => go(el.dataset.v, { orderId: null, orderNum: null, chatId: null }),
+  nav: (el) => { if (S.drawer) setDrawer(false); go(el.dataset.v, { orderId: null, orderNum: null, chatId: null }); },
+  drawer: () => setDrawer(!S.drawer),
+  'drawer-close': () => setDrawer(false),
+  'drawer-profile': () => { setDrawer(false); openProfile(); },
+  'drawer-install': () => { setDrawer(false); ACTS['install-open'](); },
+  'drawer-theme': (el) => {
+    // тема применяется с анимацией чуть позже — новое состояние считаем заранее
+    const dark = document.documentElement.dataset.theme !== 'dark';
+    toggleTheme(el);
+    el.setAttribute('aria-checked', String(dark));
+    $('.switch', el).classList.toggle('on', dark);
+    el.querySelector('.ic').outerHTML = icon(dark ? 'moon' : 'sun');
+  },
   lang: (el) => {
     const seg = el.closest('.seg');
     $$('button', seg).forEach(b => b.classList.toggle('on', b === el));
@@ -1681,6 +1736,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'ArrowRight') lb._step(1);
     return;
   }
+  if (e.key === 'Escape' && S.drawer && !$('.modal-back:not(.closing)')) { setDrawer(false); return; }
   if (e.key === 'Escape') {
     const ms = $$('.modal-back:not(.closing)');
     if (ms.length) ms[ms.length - 1]._close();
