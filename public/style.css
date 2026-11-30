@@ -1287,3 +1287,8 @@ html[data-nav="fade"]::view-transition-new(of-page) { animation: navFadeIn .28s 
   html[data-nav]::view-transition-old(of-page), html[data-nav]::view-transition-new(of-page) { animation: none !important; }
   .order-card:hover, .worker-card:hover { transform: none; }
 }
+
+/* страница не сдвигается вбок пальцем: всё, что шире экрана, обрезается, вертикальная прокрутка не меняется */
+html, body { overflow-x: clip; max-width: 100%; overscroll-behavior-x: none; }
+.shell, .main, .page { min-width: 0; max-width: 100%; }
+@supports not (overflow: clip) { html, body { overflow-x: hidden; } }
