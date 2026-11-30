@@ -16,8 +16,20 @@ async function loadChats() {
     CH.chats = d.chats;
     CH.loaded = true;
   } catch { return; }
+  // в чате появились сообщения, которых нет в запомненной переписке: закрытый чат перечитаем при открытии, открытый — сразу
+  let stale = false;
+  for (const c of CH.chats) {
+    const have = CH.msgs[c.id];
+    if (!have || !c.last || CH.loadingOld[c.id]) continue;
+    const top = have.length ? have[have.length - 1].seq : 0;
+    if (c.last.seq > top) {
+      if (S.view === 'chat' && S.chatId === c.id) stale = true;
+      else delete CH.msgs[c.id];
+    }
+  }
   chatPaint();
-  if (S.view === 'chat' && S.chatId) ensureMsgs(S.chatId);
+  if (stale) pullLatest(S.chatId);
+  else if (S.view === 'chat' && S.chatId) ensureMsgs(S.chatId);
 }
 const chatById = (id) => CH.chats.find(c => c.id === id);
 async function ensureMsgs(id) {
@@ -35,16 +47,24 @@ async function ensureMsgs(id) {
   chatMarkRead();
 }
 // новые и изменённые сообщения последней страницы
-async function refreshChat(id) {
-  if (CH.msgs[id]) {
-    try {
-      const d = await api('GET', `/chat/${id}/messages`);
-      const byId = new Map(CH.msgs[id].map(m => [m.id, m]));
-      for (const m of d.messages) byId.set(m.id, m);
-      CH.msgs[id] = [...byId.values()].sort((a, b) => a.seq - b.seq);
-      CH.reads[id] = d.reads;
-    } catch { /* повторим при следующем событии */ }
+async function pullLatest(id) {
+  if (!CH.msgs[id] || CH.pulling) return false;
+  CH.pulling = true;
+  try {
+    const d = await api('GET', `/chat/${id}/messages`);
+    const byId = new Map((CH.msgs[id] || []).map(m => [m.id, m]));
+    for (const m of d.messages) byId.set(m.id, m);
+    CH.msgs[id] = [...byId.values()].sort((a, b) => a.seq - b.seq);
+    CH.reads[id] = d.reads;
+    return true;
+  } catch { return false; /* повторим при следующем событии */ }
+  finally {
+    CH.pulling = false;
+    if (S.view === 'chat' && S.chatId === id) { chatPaint(); chatMarkRead(); }
   }
+}
+async function refreshChat(id) {
+  await pullLatest(id);
   await loadChats();
   if (S.view === 'chat' && S.chatId === id) chatMarkRead();
 }
@@ -396,6 +416,8 @@ function chatAfterRender(saved) {
   const box = $('#chat-msgs');
   if (!box) return;
   box.dataset.chat = S.chatId;
+  // переписку ещё не загружали (или она устарела) — загрузить, как бы ни открыли чат
+  if (S.chatId && !CH.msgs[S.chatId] && !CH.loadingOld[S.chatId]) ensureMsgs(S.chatId);
   if (saved && saved.chat === S.chatId && !CH.stick) box.scrollTop = saved.top;
   else box.scrollTop = box.scrollHeight;
   autoGrow();
