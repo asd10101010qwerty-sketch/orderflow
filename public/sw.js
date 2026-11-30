@@ -1,8 +1,8 @@
 // Сервис-воркер OrderFlow: позволяет установить сайт как приложение
 // и открывать оболочку без сети. Данные (/api) и фото (/uploads) не кешируются:
 // они закрыты входом и всегда берутся с сервера.
-const CACHE = 'orderflow-shell-v1';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/i18n.js', '/icons.js', '/config.js',
+const CACHE = 'orderflow-shell-v3';
+const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/chat.js', '/i18n.js', '/icons.js', '/config.js',
   '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -19,7 +19,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/') || url.pathname.startsWith('/download/')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

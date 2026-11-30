@@ -6,8 +6,9 @@ const S = {
   db: { workers: [], orders: [] },
   role: null, workerId: null, login: '', profile: { name: '', about: '', avatar: '' },
   authChecked: false, loginErr: '', showPw: false,
+  installOpen: location.pathname === '/install' || location.hash === '#install', installPlat: null, apk: null, installEvt: null,
   lang: localStorage.getItem('of_lang') || 'ru',
-  view: null, orderId: null,
+  view: null, orderId: null, orderNum: null, chatId: null, period: 'month',
   prio: 'all', sort: 'new', gi: 0, taskFilter: 'all', q: '',
   online: false, loaded: false,
   prev: {},
@@ -131,6 +132,7 @@ async function checkAuth() {
 let started = false;
 function startData() {
   load(false);
+  loadChats();
   if (!started) { started = true; connect(); }
 }
 let loadSeq = 0;
@@ -152,8 +154,10 @@ async function connect() {
     catch { S.online = false; updateLive(); setTimeout(connect, 5000); return; }
   }
   const es = new EventSource(url);
-  es.onopen = () => { S.online = true; updateLive(); scheduleLoad(); };
+  es.onopen = () => { S.online = true; updateLive(); scheduleLoad(); loadChats(); };
   es.addEventListener('change', scheduleLoad);
+  es.addEventListener('chat', (e) => { try { chatEvent(JSON.parse(e.data)); } catch (err) { console.error(err); } });
+  es.addEventListener('presence', (e) => { try { presenceEvent(JSON.parse(e.data)); } catch {} });
   es.onerror = () => {
     S.online = false; updateLive();
     // билет одноразовый: при обрыве приложение берёт новый (сайт переподключается сам)
@@ -172,11 +176,14 @@ function render(calm = false) {
   const focus = ae && ae.id && app.contains(ae) ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
 
   app.classList.toggle('calm', !!calm);
+  const chatScroll = chatSaveScroll();
   app.innerHTML = view();
+  if (S.role && S.loaded && !S.installOpen) syncUrl(false);
 
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && app.contains(el)) el.value = v; }
   if (focus) { const el = document.getElementById(focus.id); if (el) { el.focus(); try { el.setSelectionRange(focus.s, focus.e); } catch {} } }
   afterRender(calm);
+  chatAfterRender(chatScroll);
 }
 function afterRender(calm) {
   $$('.seg').forEach(seg => placeThumb(seg, true));
@@ -216,6 +223,7 @@ function updateLive() {
 
 function view() {
   const spinner = `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`;
+  if (S.installOpen && !APP_MODE) return viewInstall();
   if (!S.authChecked) return spinner;
   if (!S.role) return viewLogin();
   if (!S.loaded) return spinner;
@@ -246,9 +254,85 @@ function viewLogin() {
           <button type="button" class="pw-eye" data-act="toggle-pw" aria-label="${S.showPw ? t('hidePw') : t('showPw')}" aria-pressed="${S.showPw}">${icon(S.showPw ? 'eyeOff' : 'eye')}</button></div></div>
       <div class="login-err" id="lg-err" role="alert">${S.loginErr ? icon('alert') + esc(S.loginErr) : ''}</div>
       <button class="btn btn-primary btn-lg login-btn" type="submit">${t('signIn')}</button>
+      ${APP_MODE ? '' : `<button type="button" class="login-install" data-act="install-open">${icon('smartphone')}${t('installApp')}</button>`}
     </form>
   </div>`;
 }
+/* ---------- установка приложения ---------- */
+const platform = () => {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/Android/.test(ua)) return 'android';
+  return 'pc';
+};
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const canInstallPwa = () => window.isSecureContext;
+// Есть ли на сервере APK (кладётся в public/download/orderflow.apk после сборки).
+async function checkApk() {
+  try {
+    const r = await fetch('/download/orderflow.apk', { method: 'HEAD', cache: 'no-store' });
+    S.apk = r.ok ? { size: Number(r.headers.get('content-length')) || 0 } : false;
+  } catch { S.apk = false; }
+  if (S.installOpen) render(true);
+}
+const steps = (list) => `<ol class="inst-steps">${list.map((x, i) => `<li><span class="n">${i + 1}</span><span>${x}</span></li>`).join('')}</ol>`;
+const note = (ic, text, cls = '') => `<div class="inst-note ${cls}">${icon(ic)}<span>${text}</span></div>`;
+function installAndroid() {
+  if (isStandalone()) return note('checkCircle', t('alreadyInstalled'), 'ok');
+  if (S.apk === null) return `<div class="inst-loading"><span class="spinner"></span></div>`;
+  if (S.apk) {
+    const mb = S.apk.size ? ` · ${(S.apk.size / 1048576).toFixed(1)} ${t('mb')}` : '';
+    return `<a class="btn btn-primary btn-lg inst-main" href="/download/orderflow.apk" download="OrderFlow.apk">${icon('download')}${t('apkDownload')}</a>
+      <p class="inst-meta">OrderFlow.apk${mb}</p>
+      ${steps([t('apkStep1'), t('apkStep2'), t('apkStep3'), t('apkStep4')])}
+      ${note('shield', t('apkNote'))}`;
+  }
+  // APK ещё нет — установка из браузера (Chrome)
+  return `${note('info', t('apkMissing'))}
+    ${S.installEvt ? `<button class="btn btn-primary btn-lg inst-main" data-act="pwa-install">${icon('download')}${t('pwaInstall')}</button>` : ''}
+    <h3 class="inst-h">${t('pwaAndroidTitle')}</h3>
+    ${steps([t('pwaAndroid1'), t('pwaAndroid2'), t('pwaAndroid3')])}
+    ${canInstallPwa() ? '' : note('alert', t('httpsNeeded'), 'warn')}`;
+}
+function installIos() {
+  if (isStandalone()) return note('checkCircle', t('alreadyInstalled'), 'ok');
+  const notSafari = platform() === 'ios' && /CriOS|FxiOS|EdgiOS|YaBrowser/.test(navigator.userAgent);
+  return `${notSafari ? note('alert', t('iosNotSafari'), 'warn') : ''}
+    ${steps([t('iosStep1'), `${t('iosStep2')} <span class="inst-ic">${icon('share')}</span>`, `${t('iosStep3')} <span class="inst-ic">${icon('squarePlus')}</span>`, t('iosStep4')])}
+    ${note('info', t('iosLater'))}`;
+}
+function installPc() {
+  return `<p class="inst-text">${t('pcText')}</p>
+    <div class="inst-url"><code id="inst-url">${esc(location.origin)}</code>
+      <button class="btn" data-act="copy-url">${icon('copy')}${t('copy')}</button></div>
+    ${note('info', t('pcBookmark'))}`;
+}
+function viewInstall() {
+  const mine = platform();
+  const cur = S.installPlat || mine;
+  const tabs = [['android', 'smartphone', t('plat_android')], ['ios', 'smartphone', t('plat_ios')], ['pc', 'monitor', t('plat_pc')]];
+  const body = cur === 'android' ? installAndroid() : cur === 'ios' ? installIos() : installPc();
+  return `<div class="landing install-page">
+    <div class="landing-top"><button class="btn btn-ghost" data-act="install-close">${icon('back')}${t('back')}</button><div style="display:flex;gap:10px">${langSeg()}${themeBtn()}</div></div>
+    <div class="install anim">
+      <div class="inst-head"><img src="icons/icon-192.png" alt="" width="56" height="56"><div><h1>${t('installTitle')}</h1><p class="muted">${t('installSub')}</p></div></div>
+      <div class="inst-tabs" role="tablist">${tabs.map(([k, ic, label]) => `<button role="tab" aria-selected="${cur === k}" class="${cur === k ? 'on' : ''}" data-act="install-plat" data-v="${k}">${icon(ic)}<span>${label}</span>${k === mine ? `<small>${t('yourDevice')}</small>` : ''}</button>`).join('')}</div>
+      <div class="inst-body" role="tabpanel">${body}</div>
+    </div>
+  </div>`;
+}
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; if (S.installOpen) render(true); });
+addEventListener('appinstalled', () => { S.installEvt = null; toast(t('alreadyInstalled')); });
+// кнопки «назад / вперёд» браузера
+addEventListener('popstate', () => {
+  const open = location.pathname === '/install';
+  if (open !== S.installOpen) { S.installOpen = open; if (open) checkApk(); }
+  if (!open) Object.assign(S, routeFromUrl(), { q: '' });
+  $$('.modal-back').forEach(b => b._close && b._close());
+  render(false);
+  window.scrollTo({ top: 0 });
+});
+
 async function submitLogin(form) {
   const login = $('#lg-login', form), pass = $('#lg-pass', form), btn = $('.login-btn', form);
   const showErr = (msg, el) => {
@@ -263,7 +347,7 @@ async function submitLogin(form) {
   try {
     const me = await api('POST', '/login', { login: login.value, password: pass.value, client: APP_MODE ? 'app' : undefined });
     if (APP_MODE) auth.set(me.token, me.mediaKey);
-    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, loginErr: '', showPw: false, view: null, loaded: false });
+    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, loginErr: '', showPw: false, ...routeFromUrl(), loaded: false });
     render(false);
     startData();
   } catch (err) {
@@ -273,20 +357,69 @@ async function submitLogin(form) {
   }
 }
 
+/* ---------- адреса страниц ---------- */
+// Каждый раздел — свой адрес: /work, /work/orders, /work/orders/12, /workers, /cabinet, /admin ...
+const ROUTES = { work: '/work', orders: '/work/orders', workers: '/workers', chat: '/chat', cabinet: '/cabinet', tasks: '/tasks', history: '/history', admin: '/admin' };
+const ROLE_VIEWS = {
+  worker: ['orders', 'order', 'tasks', 'chat', 'cabinet', 'history'],
+  deputy: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet'],
+  director: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet', 'admin'],
+};
+function routeFromUrl() {
+  if (APP_MODE) return { view: null, orderNum: null, chatId: null };
+  const p = location.pathname.replace(/\/+$/, '') || '/';
+  const m = /^\/work\/orders\/(\d+)$/.exec(p);
+  if (m) return { view: 'order', orderNum: Number(m[1]), orderId: null, chatId: null };
+  const c = /^\/chat\/([a-z0-9]+)$/.exec(p);
+  if (c) return { view: 'chat', chatId: c[1], orderNum: null, orderId: null };
+  return { view: Object.keys(ROUTES).find(k => ROUTES[k] === p) || null, orderNum: null, orderId: null, chatId: null };
+}
+// открытый заказ: по id (переход из списка) или по номеру из адреса
+function curOrder() {
+  let o = S.orderId && S.db.orders.find(x => x.id === S.orderId);
+  if (!o && S.orderNum) { o = S.db.orders.find(x => x.number === S.orderNum); if (o) S.orderId = o.id; }
+  return o || null;
+}
+// раздел, недоступный роли (например /admin у работника), заменяется главным
+function allowedView() {
+  if (!(ROLE_VIEWS[S.role] || []).includes(S.view)) { S.view = S.role === 'worker' ? 'orders' : 'work'; S.orderId = null; S.orderNum = null; }
+}
+function pathFor() {
+  if (S.view === 'order') { const o = curOrder(); return o ? ROUTES.orders + '/' + o.number : (S.orderNum ? ROUTES.orders + '/' + S.orderNum : ROUTES.orders); }
+  if (S.view === 'chat' && S.chatId) return ROUTES.chat + '/' + S.chatId;
+  return ROUTES[S.view] || '/';
+}
+function viewTitle() {
+  if (S.view === 'order') { const o = curOrder(); return o ? `#${o.number} ${o.title}` : t('orders'); }
+  if (S.view === 'chat' && S.chatId && chatById(S.chatId)) return chatTitle(chatById(S.chatId));
+  return t('nav_' + S.view);
+}
+// push — новый шаг истории (кнопка «назад» вернёт), иначе только поправить адрес
+function syncUrl(push) {
+  if (!S.role) return;
+  const unread = chatUnread();
+  document.title = `${unread ? `(${unread}) ` : ''}${viewTitle()} · OrderFlow`;
+  if (APP_MODE) return;
+  const p = pathFor();
+  if (location.pathname !== p || location.hash) history[push ? 'pushState' : 'replaceState'](null, '', p);
+}
+
 /* ---------- каркас ---------- */
 function navItems() {
   if (S.role === 'worker') {
     const open = allActions().filter(x => x.a.status !== 'done' && !isMine(x.a)).length;
-    return [['orders', 'box', t('nav_orders'), 0], ['tasks', 'list', t('nav_tasks'), open], ['cabinet', 'user', t('nav_cabinet'), myActive().length], ['history', 'history', t('nav_history'), 0]];
+    return [['orders', 'box', t('nav_orders'), 0], ['tasks', 'list', t('nav_tasks'), open], ['chat', 'chats', t('nav_chat'), chatUnread()], ['cabinet', 'user', t('nav_cabinet'), myActive().length], ['history', 'history', t('nav_history'), 0]];
   }
-  return [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0]];
+  const items = [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0], ['chat', 'chats', t('nav_chat'), chatUnread()]];
+  if (S.role === 'director') items.push(['admin', 'wallet', t('nav_admin'), 0]);
+  return [...items, ['cabinet', 'user', t('nav_cabinet'), 0]];
 }
 function meCard() {
   const sub = S.role === 'worker' || S.profile.name ? t('role_' + S.role) : 'OrderFlow';
   return `<button class="me-btn" data-act="profile" title="${t('editProfile')}">${myAvatar()}<div><div class="name">${esc(myName())}</div><div class="sub">${sub}</div></div></button>`;
 }
 function viewShell() {
-  if (!S.view) S.view = S.role === 'worker' ? 'orders' : 'work';
+  allowedView();
   const cur = S.view === 'order' ? 'orders' : S.view;
   const nav = navItems().map(([v, ic, label, count]) => `<button class="nav-item ${cur === v ? 'active' : ''}" data-act="nav" data-v="${v}">${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`).join('');
   return `<div class="shell">
@@ -299,12 +432,13 @@ function viewShell() {
         <button class="me-mini mobile-only" data-act="profile" aria-label="${t('editProfile')}">${myAvatar('sm')}</button>
         <button class="icon-btn danger mobile-only" data-act="logout" title="${t('logout')}">${icon('logout')}</button>
       </header>
-      <div class="page">${pageHtml()}</div>
+      <div class="page ${S.view === 'chat' ? 'page-chat' : ''}">${pageHtml()}</div>
     </main>
     <nav class="bottom-nav">${nav}</nav>
   </div>`;
 }
 function pageHtml() {
+  if (S.view === 'chat') return viewChat();
   if (S.role === 'worker') {
     if (S.view === 'cabinet') return viewCabinet();
     if (S.view === 'history') return viewHistory();
@@ -314,6 +448,8 @@ function pageHtml() {
   }
   if (S.view === 'order') return viewOrder();
   if (S.view === 'workers') return viewWorkers();
+  if (S.view === 'cabinet') return viewBossCabinet();
+  if (S.view === 'admin') return viewAdmin();
   if (S.view === 'work') return viewWork();
   return viewOrders();
 }
@@ -413,7 +549,7 @@ function infoRows(o) {
     ['phone', t('contact'), o.contact],
     ['mapPin', t('address'), o.address],
     ['hash', t('quantity'), o.quantity ? `${fmtNum(o.quantity)} ${o.unit || t('unitPh')}` : ''],
-    ['wallet', t('price'), o.price ? fmtNum(o.price) : ''],
+    ['wallet', t('price'), o.price ? fmtMoney(o.price) : ''],
     ['calendar', t('deadline'), o.deadline ? fmtD(o.deadline) + (orderStatus(o) !== 'done' && isOverdue(o.deadline) ? ` · ${t('overdue')}` : '') : ''],
     ['flag', t('priority'), t('p_' + (o.priority || 'normal'))],
     ['palette', t('color'), o.color ? (o.colorName || o.color) : ''],
@@ -452,7 +588,7 @@ function galleryHtml(o) {
 }
 // листает фото без перерисовки страницы
 function setGal(k) {
-  const o = S.db.orders.find(x => x.id === S.orderId);
+  const o = curOrder();
   if (!o) return;
   const ph = orderPhotos(o);
   if (!ph.length) return;
@@ -470,7 +606,7 @@ function lookHtml(o) {
   const sizes = ['small', 'medium', 'large'].map(z => `<span class="size-chip ${o.size === z ? 'on' : ''}">${t('size_' + z)}</span>`).join('');
   const params = [
     o.quantity ? [t('quantity'), `${fmtNum(o.quantity)} ${esc(o.unit || t('unitPh'))}`] : null,
-    o.price ? [t('price'), fmtNum(o.price)] : null,
+    o.price ? [t('price'), fmtMoney(o.price)] : null,
   ].filter(Boolean);
   return `<div class="look">
     <div class="look-row"><div class="look-l">${t('color')}: <b>${o.color ? esc(o.colorName || o.color) : ''}</b></div><div class="look-v">${color}</div></div>
@@ -479,8 +615,8 @@ function lookHtml(o) {
   </div>`;
 }
 function viewOrder() {
-  const o = S.db.orders.find(x => x.id === S.orderId);
-  if (!o) { S.view = 'orders'; return viewOrders(); }
+  const o = curOrder();
+  if (!o) { S.view = 'orders'; S.orderNum = null; return viewOrders(); }
   const st = orderStatus(o);
   const total = o.actions.length, done = o.actions.filter(a => a.status === 'done').length;
   const pct = total ? Math.round(done / total * 100) : 0;
@@ -514,6 +650,7 @@ function viewOrder() {
           <button class="btn btn-lg" data-act="edit-order" data-id="${o.id}">${icon('edit')}${t('edit')}</button>
           ${S.role === 'director' ? `<button class="btn btn-lg btn-danger" data-act="delete-order" data-id="${o.id}">${icon('trash')}${t('delete')}</button>` : ''}
         </div>` : ''}
+        ${orderMoneyHtml(o)}
         ${strip.length ? `<div class="po-strip anim" style="--i:4">${strip.map(([ic, l, v]) => `<div>${icon(ic)}<span><small>${l}</small>${esc(v)}</span></div>`).join('')}</div>` : ''}
         <div class="po-steps anim" style="--i:5">
           <div class="po-steps-head"><h2>${t('steps')}</h2><span class="num">${done}/${total}</span></div>
@@ -644,6 +781,169 @@ function tasksListHtml() {
   return html || emptyState('inbox', t('noTasks'), t('noTasksSub'));
 }
 
+/* ---------- админ-панель: доходы (только директор) ---------- */
+const paidOf = (o) => (o.payments || []).reduce((s, p) => s + (p.amount || 0), 0);
+const fmtMoney = (n) => `${fmtNum(Math.round(n || 0))} ${t('currency')}`;
+const fmtCompact = (n) => safeFmt(() => new Intl.NumberFormat(loc(), { notation: 'compact', maximumFractionDigits: 1 }).format(n), fmtNum(n));
+const ymOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const PERIODS = ['month', 'prev', 'year', 'all'];
+// границы периода в виде YYYY-MM-DD (включительно)
+function periodRange(p) {
+  const d = new Date(), y = d.getFullYear(), m = d.getMonth();
+  const ymd = (x) => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+  if (p === 'month') return [ymd(new Date(y, m, 1)), ymd(new Date(y, m + 1, 0))];
+  if (p === 'prev') return [ymd(new Date(y, m - 1, 1)), ymd(new Date(y, m, 0))];
+  if (p === 'year') return [`${y}-01-01`, `${y}-12-31`];
+  return ['0000-00-00', '9999-99-99'];
+}
+const allPayments = () => S.db.orders.flatMap(o => (o.payments || []).map(p => ({ o, p })));
+const inRange = (ymd, [a, b]) => !!ymd && ymd >= a && ymd <= b;
+// поступления за последние 12 месяцев
+function monthSeries() {
+  const now = new Date(), out = [];
+  for (let k = 11; k >= 0; k--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - k, 1);
+    out.push({ ym: ymOf(d), d, sum: 0, count: 0 });
+  }
+  for (const { p } of allPayments()) {
+    const b = out.find(x => x.ym === (p.date || '').slice(0, 7));
+    if (b) { b.sum += p.amount; b.count++; }
+  }
+  return out;
+}
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const e = Math.pow(10, Math.floor(Math.log10(v))), f = v / e;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e;
+}
+function incomeChart() {
+  const ser = monthSeries();
+  const max = niceMax(Math.max(...ser.map(x => x.sum)));
+  const cur = ymOf(new Date());
+  const mon = (d, long) => safeFmt(() => d.toLocaleDateString(loc(), long ? { month: 'long', year: 'numeric' } : { month: 'short' }), d.getMonth() + 1);
+  const total = ser.reduce((s, x) => s + x.sum, 0);
+  return `<div class="card mchart anim" style="--i:6">
+    <div class="mchart-head"><div><h3>${t('incomeByMonth')}</h3><p class="muted">${t('last12')}</p></div><div class="mchart-total"><small>${t('total12')}</small><b>${fmtMoney(total)}</b></div></div>
+    <div class="mc-plot" role="img" aria-label="${esc(t('incomeByMonth') + ': ' + ser.map(x => `${mon(x.d, true)} ${fmtMoney(x.sum)}`).join(', '))}">
+      <div class="mc-grid">${[1, .5, 0].map(f => `<div class="mc-gl" style="bottom:${f * 100}%"><span>${f ? fmtCompact(max * f) : '0'}</span></div>`).join('')}</div>
+      <div class="mc-cols">${ser.map(x => `<div class="mc-col ${x.ym === cur ? 'cur' : ''}" tabindex="0">
+          <div class="mc-track" style="--h:${x.sum / max * 100}%">${x.ym === cur && x.sum ? `<span class="mc-val">${fmtCompact(x.sum)}</span>` : ''}<i class="mc-bar"></i>
+            <span class="mc-tip" role="tooltip"><span>${mon(x.d, true)}</span><b>${fmtMoney(x.sum)}</b><span>${t('paymentsN')}: ${x.count}</span></span></div>
+          <small>${mon(x.d)}</small>
+        </div>`).join('')}</div>
+    </div></div>`;
+}
+const METHODS = ['cash', 'card', 'transfer'];
+const methodIc = { cash: 'wallet', card: 'file', transfer: 'activity' };
+function paymentRow({ o, p }, i, withOrder = true) {
+  return `<div class="pay-row anim" style="--i:${Math.min(i, 12)}">
+    <div class="pay-date">${fmtD(p.date)}</div>
+    ${withOrder ? `<button class="pay-order" data-act="open-order" data-id="${o.id}"><b>#${o.number} ${esc(o.title)}</b>${o.client ? `<span>${esc(o.client)}</span>` : ''}</button>` : ''}
+    <div class="pay-meta"><span class="badge" style="--c:var(--muted)">${icon(methodIc[p.method] || 'wallet')}${t('m_' + (p.method || 'cash'))}</span>${p.note ? `<span class="pay-note">${esc(p.note)}</span>` : ''}</div>
+    <div class="pay-amt">+${fmtMoney(p.amount)}</div>
+    <button class="icon-btn danger" data-act="del-pay" data-o="${o.id}" data-p="${p.id}" aria-label="${t('deletePayment')}" title="${t('deletePayment')}">${icon('trash')}</button>
+  </div>`;
+}
+function viewAdmin() {
+  const range = periodRange(S.period);
+  const pays = allPayments().filter(x => inRange(x.p.date, range)).sort((a, b) => (b.p.date + b.p.createdAt).localeCompare(a.p.date + a.p.createdAt));
+  const received = pays.reduce((s, x) => s + x.p.amount, 0);
+  const newOrders = S.db.orders.filter(o => inRange((o.createdAt || '').slice(0, 10), range));
+  const priced = newOrders.filter(o => o.price > 0);
+  const sold = priced.reduce((s, o) => s + o.price, 0);
+  const avg = priced.length ? sold / priced.length : 0;
+  const debtors = S.db.orders.filter(o => o.price > 0 && paidOf(o) < o.price).sort((a, b) => (b.price - paidOf(b)) - (a.price - paidOf(a)));
+  const debt = debtors.reduce((s, o) => s + o.price - paidOf(o), 0);
+  const noPrice = S.db.orders.filter(o => !(o.price > 0)).length;
+  return `<div class="page-head anim"><div><h1>${t('income')}</h1><p>${t('incomeSub')}</p></div>
+      <button class="btn btn-primary btn-lg" data-act="pay">${icon('plus')}${t('takePayment')}</button></div>
+    <div class="adm-filter anim" style="--i:1"><div class="seg" role="group" aria-label="${t('period')}">${PERIODS.map(v => `<button class="${S.period === v ? 'on' : ''}" data-act="period" data-v="${v}" aria-pressed="${S.period === v}">${t('per_' + v)}</button>`).join('')}<span class="thumb"></span></div></div>
+    <div class="stats">
+      ${statTile(received, `${t('st_received')}, ${t('currency')}`, 'wallet', 'var(--success)', 2)}
+      ${statTile(debt, `${t('st_debt')}, ${t('currency')}`, 'clock', 'var(--warn)', 3)}
+      ${statTile(sold, `${t('st_sold')}, ${t('currency')}`, 'box', 'var(--accent)', 4)}
+      ${statTile(Math.round(avg), `${t('st_avg')}, ${t('currency')}`, 'activity', 'var(--muted)', 5)}
+    </div>
+    ${incomeChart()}
+    <div class="adm-cols">
+      <section>
+        <div class="group-head anim" style="--i:7"><h3>${t('paymentsPeriod')}</h3><span class="num">${pays.length}</span><span class="line"></span></div>
+        ${pays.length ? `<div class="card pay-list">${pays.map((x, i) => paymentRow(x, i + 8)).join('')}</div>` : emptyState('wallet', t('noPayments'), t('noPaymentsSub'))}
+      </section>
+      <section>
+        <div class="group-head anim" style="--i:7"><h3>${t('debtors')}</h3><span class="num">${debtors.length}</span><span class="line"></span></div>
+        ${debtors.length ? `<div class="card debt-list">${debtors.map((o, i) => {
+          const paid = paidOf(o), pct = Math.round(paid / o.price * 100);
+          return `<div class="debt-row anim" style="--i:${Math.min(i, 12) + 8}">
+            <button class="pay-order" data-act="open-order" data-id="${o.id}"><b>#${o.number} ${esc(o.title)}</b>${o.client ? `<span>${esc(o.client)}</span>` : ''}</button>
+            <div class="debt-left"><b>${fmtMoney(o.price - paid)}</b><span>${t('outOf')} ${fmtMoney(o.price)}</span></div>
+            <div class="bar"><i style="width:${pct}%"></i></div>
+            <button class="btn btn-sm" data-act="pay" data-id="${o.id}">${icon('plus')}${t('takePaymentShort')}</button>
+          </div>`;
+        }).join('')}</div>` : emptyState('checkCircle', t('noDebts'), '')}
+        ${noPrice ? `<p class="adm-hint">${icon('info')}${t('noPriceHint').replace('{n}', noPrice)}</p>` : ''}
+      </section>
+    </div>`;
+}
+// блок оплаты на странице заказа (только директор)
+function orderMoneyHtml(o) {
+  if (S.role !== 'director') return '';
+  const paid = paidOf(o), price = o.price || 0, left = Math.max(0, price - paid);
+  const pct = price ? Math.min(100, Math.round(paid / price * 100)) : 0;
+  const pays = (o.payments || []).slice().sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt));
+  return `<div class="po-money anim" style="--i:4">
+    <div class="pm-head"><h3>${icon('wallet')}${t('payment')}</h3><button class="btn btn-sm btn-primary" data-act="pay" data-id="${o.id}">${icon('plus')}${t('takePaymentShort')}</button></div>
+    ${price ? `<div class="pm-nums"><div><small>${t('price')}</small><b>${fmtMoney(price)}</b></div><div><small>${t('paid')}</small><b class="ok">${fmtMoney(paid)}</b></div><div><small>${t('left')}</small><b class="${left ? 'due' : 'ok'}">${left ? fmtMoney(left) : t('paidFull')}</b></div></div>
+      <div class="bar ${pct === 100 ? 'done' : ''}"><i style="width:${pct}%"></i></div>`
+      : `<p class="muted">${t('noPriceOrder')}${paid ? ` · ${t('paid')}: ${fmtMoney(paid)}` : ''}</p>`}
+    ${pays.length ? `<div class="pay-list compact">${pays.map((p, i) => paymentRow({ o, p }, i, false)).join('')}</div>` : ''}
+  </div>`;
+}
+function openPayment(orderId) {
+  const orders = S.db.orders.slice().sort((a, b) => ((b.price - paidOf(b)) > 0) - ((a.price - paidOf(a)) > 0) || b.number - a.number);
+  if (!orders.length) return toast(t('noOrders'), 'info');
+  const pre = orderId || (orders[0] && orders[0].id);
+  const leftOf = (id) => { const o = S.db.orders.find(x => x.id === id); return o && o.price ? Math.max(0, o.price - paidOf(o)) : 0; };
+  const m = openModal({
+    ic: 'wallet', title: t('takePayment'),
+    body: `<div style="display:flex;flex-direction:column;gap:14px">
+      <div class="field"><label for="pay-order">${icon('box')}${t('order')} <span class="req">*</span></label>
+        <select class="input" id="pay-order">${orders.map(o => `<option value="${o.id}" ${o.id === pre ? 'selected' : ''}>#${o.number} · ${esc(o.title)}${o.client ? ' · ' + esc(o.client) : ''}</option>`).join('')}</select></div>
+      <div class="field"><label for="pay-amt">${icon('wallet')}${t('amount')}, ${t('currency')} <span class="req">*</span></label>
+        <input class="input" id="pay-amt" type="number" min="1" step="1" inputmode="numeric" autofocus>
+        <div class="pay-left" id="pay-left"></div></div>
+      <div class="grid-2">
+        ${fieldHtml(t('payDate'), 'calendar', 'id="pay-date" type="date"', todayYMD())}
+        <div class="field"><label for="pay-method">${icon('layers')}${t('payMethod')}</label>
+          <select class="input" id="pay-method">${METHODS.map(v => `<option value="${v}">${t('m_' + v)}</option>`).join('')}</select></div>
+      </div>
+      ${fieldHtml(t('note'), 'note', `id="pay-note" placeholder="${t('payNotePh')}"`, '')}
+    </div>`,
+    foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn btn-primary" data-ok>${icon('check')}${t('save')}</button>`,
+  });
+  const sel = $('#pay-order', m.el), amt = $('#pay-amt', m.el);
+  const showLeft = () => {
+    const l = leftOf(sel.value);
+    $('#pay-left', m.el).innerHTML = l ? `${t('left')}: <b>${fmtMoney(l)}</b> <button type="button" class="link-btn" data-fill="${l}">${t('payAll')}</button>` : '';
+  };
+  showLeft();
+  sel.onchange = showLeft;
+  m.el.addEventListener('click', e => { const b = e.target.closest('[data-fill]'); if (b) { amt.value = b.dataset.fill; amt.focus(); } });
+  const submit = async () => {
+    const v = Math.round(Number(amt.value));
+    if (!(v > 0)) { amt.classList.add('err', 'shake'); setTimeout(() => amt.classList.remove('shake'), 500); toast(t('amountRequired'), 'error'); amt.focus(); return; }
+    const btn = $('[data-ok]', m.el);
+    if (btn.disabled) return;
+    busy(btn, true);
+    try {
+      await api('POST', `/orders/${sel.value}/payments`, { amount: v, date: $('#pay-date', m.el).value, method: $('#pay-method', m.el).value, note: $('#pay-note', m.el).value });
+      m.close(); toast(t('paymentSaved')); load(true);
+    } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); }
+  };
+  $('[data-ok]', m.el).onclick = submit;
+  m.el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') submit(); });
+}
+
 /* ---------- работник: кабинет ---------- */
 function viewCabinet() {
   const w = W(S.workerId);
@@ -661,6 +961,33 @@ function viewCabinet() {
     <div class="group-head anim" style="--i:4"><h3>${t('myActive')}</h3><span class="num">${active.length}</span><span class="line"></span></div>
     ${active.length ? `<div class="actions-list">${active.map(({ o, a, idx }, i) => actionCard(o, a, idx, 'mine', i + 5, true)).join('')}</div>`
       : emptyState('helmet', t('noMine'), t('noMineSub'), `<button class="btn btn-primary" data-act="nav" data-v="tasks">${icon('list')}${t('goTasks')}</button>`)}`;
+}
+/* ---------- директор / зам: кабинет ---------- */
+function viewBossCabinet() {
+  const pr = S.profile || {};
+  const orders = S.db.orders;
+  const open = orders.filter(o => orderStatus(o) !== 'done');
+  const late = open.filter(o => isOverdue(o.deadline));
+  const todayStr = new Date().toDateString();
+  const doneToday = allActions().filter(x => x.a.status === 'done' && x.a.finishedAt && new Date(x.a.finishedAt).toDateString() === todayStr).length;
+  const people = workingPeople(allActions());
+  // сначала просроченные и срочные, затем по сроку
+  const pr2 = (o) => PRIO_ORDER.indexOf(o.priority || 'normal');
+  const dl = (o) => o.deadline || '9999-99-99';
+  const list = open.slice().sort((a, b) => (isOverdue(b.deadline) - isOverdue(a.deadline)) || (pr2(a) - pr2(b)) || dl(a).localeCompare(dl(b))).slice(0, 6);
+  return `<div class="card hello-card anim">${bossAvatar('lg')}<div class="hello-txt"><h2>${t('hello')}, ${esc(myName())}</h2>
+      <p class="hello-about">${pr.name ? `<b>${t('role_' + S.role)}</b>${pr.about ? ' · ' : ''}` : ''}${esc(pr.about || (pr.name ? '' : t('role_' + S.role + '_d')))}</p></div>
+      <button class="btn hello-edit" data-act="profile">${icon('edit')}${t('editProfile')}</button></div>
+    <div class="stats">
+      ${statTile(open.length, t('st_openOrders'), 'box', 'var(--accent)', 1)}
+      ${statTile(late.length, t('overdue'), 'alert', 'var(--danger)', 2)}
+      ${statTile(doneToday, t('st_teamToday'), 'zap', 'var(--success)', 3)}
+      ${statTile(people.length, t('st_busyPeople'), 'users', 'var(--warn)', 4)}
+    </div>
+    <div class="group-head anim" style="--i:5"><h3>${t('openOrders')}</h3><span class="num">${open.length}</span><span class="line"></span>
+      ${orders.length ? `<button class="btn btn-sm btn-ghost" data-act="nav" data-v="orders">${t('allOrders')}${icon('chevronRight')}</button>` : ''}</div>
+    ${list.length ? `<div class="order-grid">${list.map((o, i) => orderCard(o, i + 3)).join('')}</div>`
+      : emptyState('inbox', t('noOpenOrders'), '', `<button class="btn btn-primary" data-act="new-order">${icon('plus')}${t('newOrder')}</button>`)}`;
 }
 function viewHistory() {
   const done = myDone().sort((x, y) => (y.a.finishedAt || '').localeCompare(x.a.finishedAt || ''));
@@ -865,7 +1192,7 @@ function editorBody() {
       <div class="grid-4">
         ${fieldHtml(t('quantity'), 'hash', 'type="number" min="0" step="any" inputmode="decimal" data-f="quantity"', v0(d.quantity))}
         ${fieldHtml(t('unit'), '', `data-f="unit" placeholder="${t('unitPh')}"`, d.unit)}
-        ${fieldHtml(t('price'), 'wallet', 'type="number" min="0" step="any" inputmode="decimal" data-f="price"', v0(d.price))}
+        ${S.role === 'director' ? fieldHtml(`${t('price')}, ${t('currency')}`, 'wallet', 'type="number" min="0" step="1" inputmode="numeric" data-f="price"', v0(d.price)) : ''}
         ${fieldHtml(t('deadline'), 'calendar', 'type="date" data-f="deadline"', d.deadline)}
       </div>
       <div class="field"><label>${icon('flag')}${t('priority')}</label>${prioPick(d.priority || 'normal')}</div></div>
@@ -1022,6 +1349,7 @@ function openProfile() {
   const m = openModal({
     ic: 'user', title: t('editProfile'),
     body: `<div class="pf">
+      ${APP_MODE ? '' : `<button type="button" class="pf-install" data-act="install-open" data-close>${icon('smartphone')}<span>${t('installApp')}</span>${icon('chevronRight')}</button>`}
       <div class="pf-head"><div id="pf-preview">${preview()}</div><div><b id="pf-name-view">${esc(p.name || (w ? nm(w) : t('role_' + S.role)))}</b><small>${t('role_' + S.role)} · ${esc(S.login)}</small></div></div>
       <div class="field"><label>${t('avatarLabel')}</label><div class="av-grid" id="pf-avatars">${choices()}</div></div>
       ${fieldHtml(t('name'), 'user', `id="pf-name" maxlength="80" autocomplete="name" placeholder="${t('namePh')}"`, p.name)}
@@ -1134,6 +1462,8 @@ function toggleTheme(btn) {
 /* ---------- действия по клику ---------- */
 function go(v, extra = {}) {
   Object.assign(S, { view: v, q: '' }, extra);
+  allowedView();
+  syncUrl(true);
   render(false);
   window.scrollTo({ top: 0 });
 }
@@ -1150,6 +1480,19 @@ const ACTS = {
     auth.clear();
     location.reload(); // сбрасывает данные и живое подключение прошлого пользователя
   },
+  'install-open': () => { history.pushState(null, '', '/install'); S.installOpen = true; checkApk(); render(false); window.scrollTo({ top: 0 }); },
+  'install-close': () => { S.installOpen = false; S.installPlat = null; history.replaceState(null, '', S.role ? pathFor() : '/'); render(false); },
+  'install-plat': (el) => { S.installPlat = el.dataset.v; render(true); },
+  'pwa-install': async () => {
+    if (!S.installEvt) return;
+    S.installEvt.prompt();
+    await S.installEvt.userChoice.catch(() => null);
+    S.installEvt = null; render(true);
+  },
+  'copy-url': async (el) => {
+    try { await navigator.clipboard.writeText(location.origin); toast(t('copied')); }
+    catch { const r = document.createRange(); r.selectNodeContents($('#inst-url')); getSelection().removeAllRanges(); getSelection().addRange(r); toast(t('copyManual'), 'info'); }
+  },
   'toggle-pw': () => {
     S.showPw = !S.showPw;
     const inp = $('#lg-pass'), b = $('.pw-eye');
@@ -1159,7 +1502,7 @@ const ACTS = {
     b.setAttribute('aria-label', S.showPw ? t('hidePw') : t('showPw'));
     inp.focus();
   },
-  nav: (el) => go(el.dataset.v, { orderId: null }),
+  nav: (el) => go(el.dataset.v, { orderId: null, orderNum: null, chatId: null }),
   lang: (el) => {
     const seg = el.closest('.seg');
     $$('button', seg).forEach(b => b.classList.toggle('on', b === el));
@@ -1169,16 +1512,25 @@ const ACTS = {
   },
   theme: (el) => toggleTheme(el),
   'new-order': () => { if (isBoss()) openOrderEditor(null); },
-  'open-order': (el) => go('order', { orderId: el.dataset.id, gi: 0 }),
+  'open-order': (el) => go('order', { orderId: el.dataset.id, orderNum: null, gi: 0 }),
+  period: (el) => { S.period = el.dataset.v; render(true); },
+  pay: (el) => { if (S.role === 'director') openPayment(el.dataset.id); },
+  'del-pay': async (el) => {
+    if (!await confirmBox({ title: t('confirmDeletePayment'), text: t('confirmDeletePaymentSub'), ok: t('delete') })) return;
+    try { await api('DELETE', `/orders/${el.dataset.o}/payments/${el.dataset.p}`); toast(t('paymentDeleted')); load(true); }
+    catch (err) { toast(t('error') + ': ' + err.message, 'error'); }
+  },
   gal: (el) => setGal(S.gi + Number(el.dataset.d)),
   'gal-pick': (el) => setGal(Number(el.dataset.k)),
   'edit-order': (el) => { if (!isBoss()) return; const o = S.db.orders.find(x => x.id === el.dataset.id); if (o) openOrderEditor(o); },
   'delete-order': async (el) => {
     if (S.role !== 'director') return toast(t('onlyDirector'), 'error');
-    if (!await confirmBox({ title: t('confirmDeleteOrder'), text: t('confirmDeleteOrderSub'), ok: t('delete') })) return;
+    const dOrd = S.db.orders.find(x => x.id === el.dataset.id);
+    const withPays = dOrd && (dOrd.payments || []).length;
+    if (!await confirmBox({ title: t('confirmDeleteOrder'), text: t('confirmDeleteOrderSub') + (withPays ? ' ' + t('deleteOrderPays') : ''), ok: t('delete') })) return;
     await api('DELETE', '/orders/' + el.dataset.id);
     toast(t('orderDeleted'));
-    S.view = 'orders'; S.orderId = null; load(false);
+    go('orders', { orderId: null, orderNum: null }); load(false);
   },
   reopen: (el) => doAct(el.dataset.id, 'reopen', t('reopened')),
   take: (el) => { busy(el, true); doAct(el.dataset.id, 'join', t('joinedOk')); },
@@ -1249,6 +1601,11 @@ document.addEventListener('submit', e => {
   submitLogin(e.target);
 });
 
+Object.assign(ACTS, CHAT_ACTS);
+
 /* ---------- старт ---------- */
+if (location.hash === '#install') history.replaceState(null, '', '/install');
+if (!S.installOpen) Object.assign(S, routeFromUrl());
 render(false);
 checkAuth();
+if (S.installOpen) checkApk();

@@ -1,6 +1,7 @@
 // OrderFlow — локальный сервер без зависимостей.
 // Внутренняя база: data/db.json, фотографии: data/uploads,
-// учётные записи: data/users.json (пароли только в виде хешей scrypt), сессии: data/sessions.json.
+// учётные записи: data/users.json (пароли только в виде хешей scrypt), сессии: data/sessions.json,
+// чат: data/chat.json (см. chat.js).
 //
 // Управление входом (из папки проекта):
 //   node server.js add-user <логин> <пароль> <director|deputy|worker>   — добавить или сменить пароль
@@ -11,7 +12,7 @@
 //   PORT                порт (по умолчанию 3500)
 //   OF_DATA             папка данных, например /data на постоянном диске хостинга
 //   OF_ADMIN_LOGIN, OF_ADMIN_PASSWORD   создать директора при первом запуске, если учётных записей нет
-//   OF_ALLOWED_ORIGINS  адреса мобильного приложения через запятую (CORS), например capacitor://localhost,https://localhost
+//   OF_ALLOWED_ORIGINS  адреса отдельного мобильного приложения через запятую (CORS), например https://localhost
 //   OF_TRUST_PROXY=1    сервер стоит за прокси хостинга: брать IP клиента из X-Forwarded-For
 const http = require('http');
 const fs = require('fs');
@@ -56,8 +57,8 @@ function flushSave() {
   clearTimeout(saveTimer);
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
 }
-process.on('SIGINT', () => { flushSave(); process.exit(0); });
-process.on('SIGTERM', () => { flushSave(); process.exit(0); });
+process.on('SIGINT', () => { flushSave(); chat.flush(); process.exit(0); });
+process.on('SIGTERM', () => { flushSave(); chat.flush(); process.exit(0); });
 
 const uid = () => crypto.randomBytes(6).toString('hex');
 const now = () => new Date().toISOString();
@@ -240,7 +241,8 @@ function cleanAction(input, prev) {
   };
 }
 
-function cleanOrder(input, prev) {
+// canMoney: менять цену может только директор; оплаты меняются отдельными запросами.
+function cleanOrder(input, prev, canMoney) {
   const prevActions = prev ? prev.actions : [];
   const actions = (Array.isArray(input.actions) ? input.actions : []).slice(0, 200)
     .map(a => cleanAction(a, prevActions.find(p => p.id === a.id)));
@@ -253,7 +255,8 @@ function cleanOrder(input, prev) {
     address: str(input.address, 300),
     quantity: num(input.quantity),
     unit: str(input.unit, 30),
-    price: num(input.price),
+    price: canMoney ? Math.max(0, num(input.price)) : (prev ? prev.price || 0 : 0),
+    payments: prev && Array.isArray(prev.payments) ? prev.payments : [],
     deadline: str(input.deadline, 30),
     priority: prio(input.priority),
     color: hex(input.color),
@@ -269,12 +272,42 @@ function cleanOrder(input, prev) {
   };
 }
 
-// ---------- SSE ----------
-const clients = new Set();
-function broadcast() {
-  for (const res of clients) res.write(`event: change\ndata: ${Date.now()}\n\n`);
+// Цена и оплаты видит только директор.
+function withoutMoney(d) {
+  return { ...d, orders: d.orders.map(({ price, payments, ...o }) => o) };
 }
-setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000);
+
+// ---------- SSE ----------
+const clients = new Map(); // ответ -> логин
+function broadcast() {
+  for (const res of clients.keys()) res.write(`event: change\ndata: ${Date.now()}\n\n`);
+}
+// событие только для этих учётных записей (сообщения чата не уходят посторонним)
+function pushTo(logins, event, data) {
+  const set = new Set(logins), line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const [res, login] of clients) if (set.has(login)) res.write(line);
+}
+function pushAll(event, data) {
+  const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of clients.keys()) res.write(line);
+}
+setInterval(() => { for (const res of clients.keys()) res.write(': ping\n\n'); }, 25000);
+
+// ---------- чат ----------
+// имя и аватар для чата: у работника — из карточки, у руководства — из профиля учётной записи
+function personOf(u) {
+  if (u.role === 'worker') {
+    const w = ensureWorkerFor(u);
+    return { name: w.name || '', avatar: w.avatar || '', about: w.position || '', num: w.num, workerId: w.id };
+  }
+  const p = u.profile || {};
+  return { name: p.name || '', avatar: p.avatar || '', about: p.about || '' };
+}
+const chat = require('./chat')({
+  DATA, str, photos, uid, now, readJson, writeJson, personOf,
+  activeUsers: () => users.filter(u => !u.disabled),
+  push: pushTo, pushAll,
+});
 
 // ---------- HTTP helpers ----------
 function send(res, code, obj) {
@@ -300,16 +333,19 @@ function readBody(req, limit = 25 * 1024 * 1024) {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
+  '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive',
 };
 function serveFile(res, base, rel) {
   const file = path.normalize(path.join(base, rel));
   if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
+    const ext = path.extname(file).toLowerCase();
     res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Length': st.size,
       'Cache-Control': base === UPLOADS ? 'private, max-age=31536000' : 'no-cache',
+      ...(ext === '.apk' ? { 'Content-Disposition': 'attachment; filename="OrderFlow.apk"' } : {}),
     });
     fs.createReadStream(file).pipe(res);
   });
@@ -367,19 +403,24 @@ async function api(req, res, url) {
     } else {
       user.profile = next; saveUsers();
     }
+    pushAll('chat', { type: 'chats' }); // новое имя и аватар в чате
     return send(res, 200, meInfo(user, ensureWorkerFor(user)));
   }
-  if (m === 'GET' && parts[0] === 'state') return send(res, 200, db);
+  if (m === 'GET' && parts[0] === 'state') return send(res, 200, user.role === 'director' ? db : withoutMoney(db));
 
   if (m === 'GET' && parts[0] === 'events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
-    clients.add(res);
-    req.on('close', () => clients.delete(res));
+    clients.set(res, user.login);
+    chat.connected(user.login);
+    req.on('close', () => { clients.delete(res); chat.disconnected(user.login); });
     return;
   }
 
   const body = (m === 'POST' || m === 'PUT') ? await readBody(req) : {};
+
+  // чат
+  if (parts[0] === 'chat') return chat.handle(m, parts.slice(1), user, body, (code, obj) => send(res, code, obj), url);
 
   // фото
   if (m === 'POST' && parts[0] === 'upload') {
@@ -431,14 +472,42 @@ async function api(req, res, url) {
     if (!boss) return forbid();
     if (m === 'DELETE' && user.role !== 'director') return forbid();
     if (m === 'POST' && !parts[1]) {
-      const o = cleanOrder(body);
+      const o = cleanOrder(body, null, user.role === 'director');
       db.orders.unshift(o); save(); broadcast();
       return send(res, 200, o);
     }
     const idx = db.orders.findIndex(x => x.id === parts[1]);
     if (idx < 0) return send(res, 404, { error: 'not found' });
+    // оплаты по заказу — только директор
+    if (parts[2] === 'payments') {
+      if (user.role !== 'director') return forbid();
+      const order = db.orders[idx];
+      if (!Array.isArray(order.payments)) order.payments = [];
+      if (m === 'POST' && !parts[3]) {
+        const amount = Math.round(num(body.amount));
+        if (!(amount > 0) || amount > 1e12) return send(res, 400, { error: 'bad amount' });
+        const p = {
+          id: uid(), amount,
+          date: /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : now().slice(0, 10),
+          method: ['cash', 'card', 'transfer'].includes(body.method) ? body.method : 'cash',
+          note: str(body.note, 300), createdAt: now(),
+        };
+        order.payments.push(p); order.updatedAt = now();
+        save(); broadcast();
+        return send(res, 200, p);
+      }
+      if (m === 'DELETE' && parts[3]) {
+        const before = order.payments.length;
+        order.payments = order.payments.filter(p => p.id !== parts[3]);
+        if (order.payments.length === before) return send(res, 404, { error: 'not found' });
+        order.updatedAt = now();
+        save(); broadcast();
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 404, { error: 'not found' });
+    }
     if (m === 'PUT') {
-      const o = cleanOrder(body, db.orders[idx]);
+      const o = cleanOrder(body, db.orders[idx], user.role === 'director');
       db.orders[idx] = o; save(); broadcast();
       return send(res, 200, o);
     }
@@ -514,7 +583,8 @@ const server = http.createServer(async (req, res) => {
       if (!sessionUser(req) && !mediaUser(url)) { res.writeHead(401); return res.end(); }
       return serveFile(res, UPLOADS, decodeURIComponent(url.pathname.slice(9)));
     }
-    const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+    // страницы приложения (/work/orders, /workers, ...) — без расширения: отдаём оболочку, путь разбирает app.js
+    const rel = url.pathname === '/' || !path.extname(url.pathname) ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
     return serveFile(res, PUBLIC, rel);
   } catch (e) {
     console.error(e);
