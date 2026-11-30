@@ -446,7 +446,7 @@ function orderCardHtml(m) {
     ${cover ? `<img class="tg-ocard-img" src="${esc(media(cover))}" alt="" loading="lazy" data-act="lightbox" data-src="${esc(cover)}" data-group="oc-${m.id}">` : ''}
     <div class="tg-ocard-head"><span class="tg-ocard-k">${icon('box')}${t('newOrderMsg')} #${o.number}</span>${p !== 'normal' ? `<span class="badge pr-${p} solid">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>` : ''}</div>
     <button class="tg-ocard-title" data-act="open-order" data-id="${o.id}">${esc(o.title)}</button>
-    <div class="tg-ocard-meta">${o.client ? `<span>${icon('user')}${esc(o.client)}</span>` : ''}${o.deadline ? `<span class="${orderStatus(o) !== 'done' && isOverdue(o.deadline) ? 'danger' : ''}">${icon('calendar')}${fmtD(o.deadline)}</span>` : ''}</div>
+    <div class="tg-ocard-meta">${colorDots(o)}${o.client ? `<span>${icon('user')}${esc(o.client)}</span>` : ''}${o.deadline ? `<span class="${orderStatus(o) !== 'done' && isOverdue(o.deadline) ? 'danger' : ''}">${icon('calendar')}${fmtD(o.deadline)}</span>` : ''}</div>
     ${acts.length ? `<div class="tg-poll">
       <div class="tg-poll-q"><b>${t('pollTitle')}</b><small>${worker ? t('pollHintWorker') : t('pollHintBoss')}</small></div>
       ${opts}

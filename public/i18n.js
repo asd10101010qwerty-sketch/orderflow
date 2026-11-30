@@ -43,6 +43,8 @@ const I18N = {
     menu: 'Меню', darkTheme: 'Тёмная тема',
 
     reactions: 'Реакции',
+
+    colors: 'Цвета', colorsSelected: 'Выбрано', colorMax: 'Не больше 10 цветов',
     nav_chat: 'Чат', generalChat: 'Общий чат', generalChatSub: 'Вся команда мастерской', noMessagesYet: 'Сообщений пока нет', sayHello: 'Напишите первое сообщение',
     you: 'Вы', deletedUser: 'Удалённый аккаунт', typing: 'печатает…', photo: 'Фото', peopleSec: 'Люди',
     online: 'в сети', seenLongAgo: 'был(а) давно', seenAt: 'был(а) в', seenYesterday: 'был(а) вчера в', seenOn: 'был(а)', yesterday: 'Вчера',
@@ -118,6 +120,8 @@ const I18N = {
     menu: 'Menyu', darkTheme: 'Tungi rejim',
 
     reactions: 'Reaksiyalar',
+
+    colors: 'Ranglar', colorsSelected: 'Tanlandi', colorMax: "10 tadan ko'p rang bo'lmaydi",
     nav_chat: 'Chat', generalChat: 'Umumiy chat', generalChatSub: 'Ustaxonaning butun jamoasi', noMessagesYet: "Hozircha xabarlar yo'q", sayHello: 'Birinchi xabarni yozing',
     you: 'Siz', deletedUser: "O'chirilgan akkaunt", typing: 'yozmoqda…', photo: 'Rasm', peopleSec: 'Odamlar',
     online: 'tarmoqda', seenLongAgo: 'ancha oldin kirgan', seenAt: 'soat', seenYesterday: 'kecha soat', seenOn: 'kirgan', yesterday: 'Kecha',
@@ -193,6 +197,8 @@ const I18N = {
     menu: 'Menu', darkTheme: 'Dark theme',
 
     reactions: 'Reactions',
+
+    colors: 'Colors', colorsSelected: 'Selected', colorMax: 'Up to 10 colors',
     nav_chat: 'Chat', generalChat: 'General chat', generalChatSub: 'The whole workshop team', noMessagesYet: 'No messages yet', sayHello: 'Write the first message',
     you: 'You', deletedUser: 'Deleted account', typing: 'is typing…', photo: 'Photo', peopleSec: 'People',
     online: 'online', seenLongAgo: 'last seen a long time ago', seenAt: 'last seen at', seenYesterday: 'last seen yesterday at', seenOn: 'last seen', yesterday: 'Yesterday',

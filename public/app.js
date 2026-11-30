@@ -699,6 +699,7 @@ function orderCard(o, i) {
       <span class="oc-status st-${st}"><i></i>${t('st_' + st)}</span>
       <b class="oc-title">${esc(o.title)}</b>
       <span class="oc-client">${esc(o.client) || '&nbsp;'}</span>
+      ${colorDots(o)}
       <span class="oc-prog"><span class="bar ${pct === 100 ? 'done' : ''}"><i data-wkey="oc-${o.id}" style="width:${pct}%"></i></span><small>${done}/${total}</small></span>
       <span class="oc-foot"><span class="${late ? 'danger' : 'muted'}">${icon('calendar')}${o.deadline ? fmtD(o.deadline) : '—'}</span>${people.length ? avatarStack(people, 3) : ''}</span>
     </span></button>`;
@@ -714,7 +715,7 @@ function infoRows(o) {
     ['wallet', t('price'), o.price ? fmtMoney(o.price) : ''],
     ['calendar', t('deadline'), o.deadline ? fmtD(o.deadline) + (orderStatus(o) !== 'done' && isOverdue(o.deadline) ? ` · ${t('overdue')}` : '') : ''],
     ['flag', t('priority'), t('p_' + (o.priority || 'normal'))],
-    ['palette', t('color'), o.color ? (o.colorName || o.color) : ''],
+    ['palette', orderColors(o).length > 1 ? t('colors') : t('color'), orderColors(o).length ? (o.colorName || autoColorName(orderColors(o)) || orderColors(o).join(', ')) : ''],
     ['maximize', t('size'), o.size ? t('size_' + o.size) : ''],
     ['clock', t('createdAt'), fmtDT(o.createdAt)],
   ].filter(r => r[2]);
@@ -762,8 +763,9 @@ function setGal(k) {
   const c = $('#pg-count'); if (c) c.textContent = `${S.gi + 1} / ${ph.length}`;
 }
 function lookHtml(o) {
-  const color = o.color
-    ? `<span class="swatch on static" style="--sw:${esc(o.color)}">${icon('check')}</span>`
+  const cols = orderColors(o);
+  const color = cols.length
+    ? `<span class="look-colors">${cols.map(hx => `<span class="swatch on static" style="--sw:${esc(hx)}" title="${esc(presetName(hx) || hx)}">${icon('check')}</span>`).join('')}</span>`
     : `<span class="muted">${t('notSet')}</span>`;
   const sizes = ['small', 'medium', 'large'].map(z => `<span class="size-chip ${o.size === z ? 'on' : ''}">${t('size_' + z)}</span>`).join('');
   const params = [
@@ -771,7 +773,7 @@ function lookHtml(o) {
     o.price ? [t('price'), fmtMoney(o.price)] : null,
   ].filter(Boolean);
   return `<div class="look">
-    <div class="look-row"><div class="look-l">${t('color')}: <b>${o.color ? esc(o.colorName || o.color) : ''}</b></div><div class="look-v">${color}</div></div>
+    <div class="look-row"><div class="look-l">${cols.length > 1 ? t('colors') : t('color')}: <b>${cols.length ? esc(o.colorName || autoColorName(cols) || cols.join(', ')) : ''}</b></div><div class="look-v">${color}</div></div>
     <div class="look-row"><div class="look-l">${t('size')}: <b>${o.size ? t('size_' + o.size) : ''}</b></div><div class="look-v">${o.size ? sizes : `<span class="muted">${t('notSet')}</span>`}</div></div>
     ${params.length ? `<div class="look-params">${params.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>` : ''}
   </div>`;
@@ -1333,12 +1335,25 @@ function actionsEditorHtml() {
 const COLORS = [['#f4f1ea', 'c_white'], ['#d8c3a0', 'c_beige'], ['#8b8b8b', 'c_gray'], ['#1f1f1f', 'c_black'], ['#7a4b2a', 'c_brown'],
   ['#1f5c4b', 'c_green'], ['#2d4a78', 'c_blue'], ['#d9a21b', 'c_yellow'], ['#c4522b', 'c_terracotta'], ['#8e2f3c', 'c_burgundy']];
 const presetName = (hx) => { const c = COLORS.find(x => x[0] === hx); return c ? t(c[1]) : ''; };
-function colorPickHtml(cur) {
-  const custom = cur && !COLORS.some(c => c[0] === cur);
-  return `<button type="button" class="sw-none ${cur ? '' : 'on'}" data-color="" title="${t('noColor')}" aria-label="${t('noColor')}" aria-pressed="${!cur}">${icon('x')}</button>
-    ${COLORS.map(([hx, k]) => `<button type="button" class="swatch ${cur === hx ? 'on' : ''}" style="--sw:${hx}" data-color="${hx}" title="${t(k)}" aria-label="${t(k)}" aria-pressed="${cur === hx}">${icon('check')}</button>`).join('')}
-    <label class="swatch custom ${custom ? 'on' : ''}" style="--sw:${custom ? cur : 'transparent'}" title="${t('customColor')}">${icon(custom ? 'check' : 'plus')}<input type="color" id="ed-color" value="${custom ? cur : '#888888'}" aria-label="${t('customColor')}"></label>`;
+// цвета заказа: новый формат — массив colors, у старых заказов — один color
+const orderColors = (o) => Array.isArray(o.colors) && o.colors.length ? o.colors : (o.color ? [o.color] : []);
+const MAX_COLORS = 10;
+const autoColorName = (list) => list.map(presetName).filter(Boolean).join(', ');
+// несколько цветов: каждый готовый цвет — переключатель, свои цвета добавляются через «+»
+function colorPickHtml(sel) {
+  const customs = sel.filter(hx => !COLORS.some(c => c[0] === hx));
+  return `<button type="button" class="sw-none ${sel.length ? '' : 'on'}" data-color="" title="${t('noColor')}" aria-label="${t('noColor')}" aria-pressed="${!sel.length}">${icon('x')}</button>
+    ${COLORS.map(([hx, k]) => `<button type="button" class="swatch ${sel.includes(hx) ? 'on' : ''}" style="--sw:${hx}" data-color="${hx}" title="${t(k)}" aria-label="${t(k)}" aria-pressed="${sel.includes(hx)}">${icon('check')}</button>`).join('')}
+    ${customs.map(hx => `<button type="button" class="swatch on" style="--sw:${hx}" data-color="${hx}" title="${t('customColor')} ${hx}" aria-label="${t('customColor')} ${hx}" aria-pressed="true">${icon('check')}</button>`).join('')}
+    <label class="swatch custom" style="--sw:transparent" title="${t('customColor')}">${icon('plus')}<input type="color" id="ed-color" value="#888888" aria-label="${t('customColor')}"></label>
+    <span class="color-count" aria-live="polite">${sel.length ? `${t('colorsSelected')}: ${sel.length}` : ''}</span>`;
 }
+// кружки выбранных цветов — для карточек и страницы заказа
+const colorDots = (o, max = 6) => {
+  const list = orderColors(o);
+  if (!list.length) return '';
+  return `<span class="color-dots" title="${esc(o.colorName || '')}">${list.slice(0, max).map(hx => `<i style="--sw:${esc(hx)}"></i>`).join('')}${list.length > max ? `<b>+${list.length - max}</b>` : ''}</span>`;
+};
 function sizePick(val) {
   return `<div class="prio-pick size-pick">${['small', 'medium', 'large'].map(z => `<button type="button" class="${val === z ? 'on' : ''}" data-size="${z}" aria-pressed="${val === z}">${t('size_' + z)}</button>`).join('')}</div>`;
 }
@@ -1360,7 +1375,7 @@ function editorBody() {
       </div>
       <div class="field"><label>${icon('flag')}${t('priority')}</label>${prioPick(d.priority || 'normal')}</div></div>
     <div class="form-sec"><h4>${icon('palette')}${t('sec_look')}</h4>
-      <div class="field"><label>${t('color')}</label><div class="color-pick" id="color-pick">${colorPickHtml(d.color)}</div></div>
+      <div class="field"><label>${t('colors')}</label><div class="color-pick" id="color-pick">${colorPickHtml(draft.colors)}</div></div>
       <div class="grid-2">
         ${fieldHtml(t('colorName'), '', `id="ed-colorName" data-f="colorName" placeholder="${t('colorNamePh')}"`, d.colorName)}
         <div class="field"><label>${icon('maximize')}${t('size')}</label>${sizePick(d.size)}</div>
@@ -1376,7 +1391,8 @@ function editorBody() {
       <button type="button" class="add-action" data-ed="add">${icon('plus')}${t('addAction')}</button></div>`;
 }
 function openOrderEditor(orig) {
-  draft = orig ? JSON.parse(JSON.stringify(orig)) : { title: '', client: '', contact: '', address: '', quantity: '', unit: '', price: '', deadline: '', priority: 'normal', color: '', colorName: '', size: '', description: '', note: '', photos: [], actions: [] };
+  draft = orig ? JSON.parse(JSON.stringify(orig)) : { title: '', client: '', contact: '', address: '', quantity: '', unit: '', price: '', deadline: '', priority: 'normal', color: '', colors: [], colorName: '', size: '', description: '', note: '', photos: [], actions: [] };
+  draft.colors = orig ? orderColors(orig).slice() : [];
   draft.actions.forEach(a => { a._open = false; });
   if (!orig) draft.actions.push(newAction());
   [...draft.photos, ...draft.actions.flatMap(a => a.photos)].forEach(u => seenPhotos.add(u));
@@ -1404,17 +1420,24 @@ function openOrderEditor(orig) {
       }
     }
   });
-  // цвет: при выборе готового цвета подставляем его название, если пользователь не вписал своё
-  const setColor = (hx) => {
+  // цвета: нажатие добавляет или убирает; название подставляется само, пока пользователь не вписал своё
+  const setColors = (next) => {
     const nameEl = $('#ed-colorName', root);
-    if (!draft.colorName || draft.colorName === presetName(draft.color)) { draft.colorName = presetName(hx); nameEl.value = draft.colorName; }
-    draft.color = hx;
-    $('#color-pick', root).innerHTML = colorPickHtml(hx);
+    if (!draft.colorName || draft.colorName === autoColorName(draft.colors)) { draft.colorName = autoColorName(next); nameEl.value = draft.colorName; }
+    draft.colors = next;
+    draft.color = next[0] || '';
+    $('#color-pick', root).innerHTML = colorPickHtml(next);
   };
-  root.addEventListener('change', e => { if (e.target.id === 'ed-color') setColor(e.target.value.toLowerCase()); });
+  const toggleColor = (hx) => {
+    if (!hx) return setColors([]);
+    if (draft.colors.includes(hx)) return setColors(draft.colors.filter(c => c !== hx));
+    if (draft.colors.length >= MAX_COLORS) return toast(t('colorMax'), 'info');
+    setColors([...draft.colors, hx]);
+  };
+  root.addEventListener('change', e => { if (e.target.id === 'ed-color') { const hx = e.target.value.toLowerCase(); if (!draft.colors.includes(hx)) toggleColor(hx); } });
   root.addEventListener('click', async e => {
     const sw = e.target.closest('[data-color]');
-    if (sw) { setColor(sw.dataset.color); if (!sw.dataset.color) { draft.colorName = ''; $('#ed-colorName', root).value = ''; } return; }
+    if (sw) { toggleColor(sw.dataset.color); return; }
     const sz = e.target.closest('[data-size]');
     if (sz) {
       draft.size = draft.size === sz.dataset.size ? '' : sz.dataset.size; // повторное нажатие снимает выбор
