@@ -40,8 +40,7 @@ p { margin: 0; }
 ::selection { background: var(--accent-ring); }
 
 /* смена темы */
-::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-::view-transition-new(root) { animation: reveal .5s var(--ease); }
+/* переходы View Transitions — см. раздел «Анимации» в конце файла */
 @keyframes reveal { from { clip-path: circle(0 at var(--vt-x, 50%) var(--vt-y, 0)); } to { clip-path: circle(150vmax at var(--vt-x, 50%) var(--vt-y, 0)); } }
 
 /* ================= Анимации (спокойные) ================= */
@@ -1174,3 +1173,117 @@ button.tg-from:hover { text-decoration: underline; }
   .bottom-nav .nav-item { font-size: 11px; padding: 6px 2px; }
 }
 @media (prefers-reduced-motion: reduce) { .drawer-panel, .drawer-back { transition: none; } }
+
+/* ================= Анимации ================= */
+:root { --spring: cubic-bezier(.22, 1.2, .36, 1); --out: cubic-bezier(.16, 1, .3, 1); }
+
+/* переход между экранами: меняется только содержимое, меню и шапка стоят на месте */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+html[data-vt="theme"]::view-transition-new(root) { animation: reveal .5s var(--ease); }
+html[data-nav] .sidebar { view-transition-name: of-sidebar; }
+html[data-nav] .topbar { view-transition-name: of-topbar; }
+html[data-nav] .bottom-nav { view-transition-name: of-bottom; }
+html[data-nav] .page { view-transition-name: of-page; }
+html[data-nav]::view-transition-group(of-sidebar), html[data-nav]::view-transition-group(of-topbar) { animation: none; }
+html[data-nav]::view-transition-old(of-sidebar), html[data-nav]::view-transition-new(of-sidebar),
+html[data-nav]::view-transition-old(of-topbar), html[data-nav]::view-transition-new(of-topbar) { animation: none; }
+html[data-nav]::view-transition-group(of-bottom) { animation-duration: .25s; }
+html[data-nav]::view-transition-group(of-page) { animation: none; overflow: hidden; }
+html[data-nav="fwd"]::view-transition-old(of-page) { animation: navOutL .26s var(--out) both; }
+html[data-nav="fwd"]::view-transition-new(of-page) { animation: navInR .32s var(--out) both; }
+html[data-nav="back"]::view-transition-old(of-page) { animation: navOutR .26s var(--out) both; }
+html[data-nav="back"]::view-transition-new(of-page) { animation: navInL .32s var(--out) both; }
+html[data-nav="fade"]::view-transition-old(of-page) { animation: navFadeOut .16s ease both; }
+html[data-nav="fade"]::view-transition-new(of-page) { animation: navFadeIn .28s var(--out) .04s both; }
+@keyframes navInR { from { opacity: 0; transform: translateX(28px); } }
+@keyframes navInL { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes navOutL { to { opacity: 0; transform: translateX(-18px); } }
+@keyframes navOutR { to { opacity: 0; transform: translateX(18px); } }
+@keyframes navFadeOut { to { opacity: 0; } }
+@keyframes navFadeIn { from { opacity: 0; transform: translateY(8px); } }
+
+/* отклик на нажатие */
+.btn, .icon-btn, .nav-item, .tg-item, .order-card, .work-tile, .tg-opt, .drawer-row, .cat-link, .chip, .tg-p-row {
+  -webkit-tap-highlight-color: transparent;
+}
+.icon-btn { transition: background .15s, color .15s, border-color .15s, transform .12s var(--out); }
+.icon-btn:active { transform: scale(.9); }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.nav-item { transition: background .15s, color .15s, transform .12s var(--out); }
+.nav-item:active, .drawer-row:active, .tg-p-row:active, .cat-link:active { transform: scale(.98); }
+.tg-item { transition: background .12s, transform .12s var(--out); }
+.tg-item:active { transform: scale(.985); }
+.order-card:active, .work-tile:active { transform: scale(.985); transition-duration: .08s; }
+.tg-opt { transition: background .12s, transform .12s var(--out); }
+.tg-opt:not([disabled]):active { transform: scale(.985); }
+.tg-opt.mine .tg-opt-ck, .tg-opt.done .tg-opt-ck { animation: ckPop .35s var(--spring); }
+#app.calm .tg-opt-ck { animation: none; }
+@keyframes ckPop { 0% { transform: scale(.5); } 100% { transform: none; } }
+
+/* нижнее меню: активный пункт с подложкой */
+@media (max-width: 860px) {
+  .bottom-nav .nav-item .ic { padding: 4px 16px; width: 54px; height: 30px; box-sizing: border-box; border-radius: 15px; transition: background .25s var(--out), color .2s; }
+  .bottom-nav .nav-item.active .ic { background: var(--accent-soft); }
+  .bottom-nav .nav-item .count { top: -2px; right: calc(50% - 26px); }
+  #app:not(.calm) .bottom-nav .nav-item.active .ic { animation: pillIn .35s var(--out); }
+}
+@keyframes pillIn { from { background: transparent; transform: scale(.8); } }
+
+/* сообщения в чате: новые выезжают снизу */
+.tg-row.pop .tg-bubble { animation: msgIn .34s var(--spring) both; transform-origin: bottom left; }
+.tg-row.mine.pop .tg-bubble { transform-origin: bottom right; }
+@keyframes msgIn { from { opacity: 0; transform: translateY(10px) scale(.94); } }
+.tg-down { transition: opacity .2s, transform .25s var(--spring); }
+.tg-badge { animation: badgeIn .3s var(--spring); }
+#app.calm .tg-badge { animation: none; }
+@keyframes badgeIn { from { transform: scale(.4); } }
+
+/* окна: мягкое появление */
+.modal-back { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.modal { animation: modalIn .3s var(--spring) both; }
+.modal-back.closing .modal { animation: modalOut .16s ease both; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(10px) scale(.96); } }
+@keyframes modalOut { to { opacity: 0; transform: translateY(6px) scale(.98); } }
+@media (max-width: 860px) {
+  .modal, .modal.wide { animation: sheetIn .36s var(--out) both; }
+  .modal-back.closing .modal { animation: sheetOut .22s ease both; }
+}
+@keyframes sheetIn { from { transform: translateY(100%); } }
+@keyframes sheetOut { to { transform: translateY(100%); } }
+.tg-menu { animation: menuIn .18s var(--out) both; transform-origin: top left; }
+@keyframes menuIn { from { opacity: 0; transform: scale(.92); } }
+
+/* меню «три полоски»: пункты появляются по очереди */
+@media (max-width: 860px) {
+  .drawer-panel { transition: transform .34s var(--out); }
+  .drawer.open .drawer-head, .drawer.open .drawer-nav .nav-item, .drawer.open .drawer-row { animation: drawerItem .4s var(--out) both; }
+  .drawer.open .drawer-nav .nav-item:nth-child(1) { animation-delay: .04s; }
+  .drawer.open .drawer-nav .nav-item:nth-child(2) { animation-delay: .07s; }
+  .drawer.open .drawer-nav .nav-item:nth-child(3) { animation-delay: .1s; }
+  .drawer.open .drawer-nav .nav-item:nth-child(4) { animation-delay: .13s; }
+  .drawer.open .drawer-nav .nav-item:nth-child(5) { animation-delay: .16s; }
+  .drawer.open .drawer-nav .nav-item:nth-child(6) { animation-delay: .19s; }
+  .drawer.open .drawer-row:nth-child(1) { animation-delay: .2s; }
+  .drawer.open .drawer-row:nth-child(2) { animation-delay: .23s; }
+  .drawer.open .drawer-row:nth-child(3) { animation-delay: .26s; }
+  .drawer.open .drawer-row:nth-child(4) { animation-delay: .29s; }
+  #app.calm .drawer.open * { animation: none !important; }
+}
+@keyframes drawerItem { from { opacity: 0; transform: translateX(-14px); } }
+
+/* уведомления: с лёгкой пружиной */
+.toast { animation: toastIn .38s var(--spring) both; }
+@keyframes toastIn { from { opacity: 0; transform: translateY(14px) scale(.96); } }
+
+/* карточки на компьютере: мягкий подъём */
+@media (hover: hover) {
+  .order-card { transition: transform .25s var(--out), box-shadow .25s var(--out), border-color .2s; }
+  .order-card:hover { transform: translateY(-3px); }
+  .worker-card { transition: transform .25s var(--out), border-color .15s; }
+  .worker-card:hover { transform: translateY(-2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav]::view-transition-old(of-page), html[data-nav]::view-transition-new(of-page) { animation: none !important; }
+  .order-card:hover, .worker-card:hover { transform: none; }
+}

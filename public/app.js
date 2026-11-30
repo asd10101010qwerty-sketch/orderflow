@@ -386,10 +386,12 @@ addEventListener('appinstalled', () => { S.installEvt = null; toast(t('alreadyIn
 addEventListener('popstate', () => {
   const open = location.pathname === '/install';
   if (open !== S.installOpen) { S.installOpen = open; if (open) checkApk(); }
+  const from = depthOf();
   if (!open) Object.assign(S, routeFromUrl(), { q: '' });
   $$('.modal-back').forEach(b => b._close && b._close());
-  render(false);
-  window.scrollTo({ top: 0 });
+  if (open || S.installOpen !== open) { render(false); window.scrollTo({ top: 0 }); return; }
+  const to = depthOf();
+  navTransition((smooth) => { render(smooth); window.scrollTo({ top: 0 }); }, to < from ? 'back' : to > from ? 'fwd' : 'fade');
 });
 
 async function submitLogin(form) {
@@ -1597,17 +1599,30 @@ function toggleTheme(btn) {
     const r = btn.getBoundingClientRect();
     document.documentElement.style.setProperty('--vt-x', r.left + r.width / 2 + 'px');
     document.documentElement.style.setProperty('--vt-y', r.top + r.height / 2 + 'px');
-    document.startViewTransition(apply);
+    document.documentElement.dataset.vt = 'theme';
+    document.startViewTransition(apply).finished.finally(() => { delete document.documentElement.dataset.vt; });
   } else apply();
 }
 
 /* ---------- действия по клику ---------- */
+// глубина экрана: заказ и открытая переписка — «внутри» списка
+const depthOf = () => (S.view === 'order' || (S.view === 'chat' && S.chatId)) ? 2 : 1;
+// Плавный переход между экранами (View Transitions): вглубь — справа, назад — слева, между разделами — растворение.
+function navTransition(update, dir) {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!document.startViewTransition || reduce || !S.role || !S.loaded) { update(false); return; }
+  const html = document.documentElement;
+  html.dataset.nav = dir;
+  const vt = document.startViewTransition(() => update(true));
+  vt.finished.finally(() => { if (html.dataset.nav === dir) delete html.dataset.nav; });
+}
 function go(v, extra = {}) {
+  const from = depthOf();
   Object.assign(S, { view: v, q: '' }, extra);
   allowedView();
   syncUrl(true);
-  render(false);
-  window.scrollTo({ top: 0 });
+  const to = depthOf();
+  navTransition((smooth) => { render(smooth); window.scrollTo({ top: 0 }); }, to > from ? 'fwd' : to < from ? 'back' : 'fade');
 }
 async function doAct(id, op, okMsg) {
   try {

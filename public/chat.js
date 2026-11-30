@@ -3,7 +3,7 @@
 const CH = {
   loaded: false, me: '', people: {}, chats: [],
   msgs: {}, more: {}, reads: {}, loadingOld: {},
-  typing: {}, reply: null, edit: null, photos: [], uploading: 0, q: '',
+  typing: {}, reply: null, edit: null, photos: [], uploading: 0, q: '', shown: {},
   stick: true, newBelow: 0,
 };
 
@@ -188,6 +188,9 @@ function msgsHtml(c) {
   if (!CH.msgs[c.id]) return `<div class="tg-empty"><div class="spinner"></div></div>`;
   if (!list.length) return `<div class="tg-hello"><div class="empty-ic">${icon('chats')}</div><b>${t('noMessagesYet')}</b><span>${t('sayHello')}</span></div>`;
   const group = c.type !== 'direct';
+  // какие сообщения уже были на экране: новые появляются с анимацией
+  const shown = CH.shown[c.id];
+  const fresh = (m) => shown && !shown.has(m.id);
   let out = CH.more[c.id] ? `<div class="tg-older"><div class="spinner"></div></div>` : '';
   let prevDay = '';
   list.forEach((m, i) => {
@@ -200,7 +203,7 @@ function msgsHtml(c) {
     const read = mine && c.othersRead >= m.seq;
     const isOrder = m.kind === 'order';
     const only = !isOrder && !m.text && m.photos.length;
-    out += `<div class="tg-row ${mine ? 'mine' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''}" data-mid="${m.id}">
+    out += `<div class="tg-row ${mine ? 'mine' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''} ${fresh(m) ? 'pop' : ''}" data-mid="${m.id}">
       ${group && !mine ? `<span class="tg-row-av">${last ? `<button class="tg-av-btn" data-act="person" data-id="${esc(m.from)}" aria-label="${esc(nameOf(m.from))}">${personAvatar(CH.people[m.from], 'tg-av-sm')}</button>` : ''}</span>` : ''}
       <div class="tg-bubble ${only ? 'only-photo' : ''} ${isOrder ? 'order' : ''}" data-act="chat-menu" data-id="${m.id}">
         ${group && !mine && first ? `<button class="tg-from" style="--h:${hue(m.from)}" data-act="person" data-id="${esc(m.from)}">${esc(nameOf(m.from))}</button>` : ''}
@@ -212,6 +215,7 @@ function msgsHtml(c) {
       </div>
     </div>`;
   });
+  CH.shown[c.id] = new Set(list.map(m => m.id));
   return out;
 }
 function composeBarHtml(c) {
