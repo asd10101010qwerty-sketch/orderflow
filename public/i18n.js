@@ -41,6 +41,8 @@ const I18N = {
     newWorkerSub: 'Только вход. Имя, фото и должность работник заполнит сам в профиле.', genPw: 'Придумать', pwMin: 'Пароль — не меньше 6 символов', loginTaken: 'Такой логин уже есть', badLogin: 'Логин — от 3 символов: буквы, цифры, точка, дефис', workerCreated: 'Работник добавлен', giveToWorker: 'Передайте работнику данные для входа:', siteLabel: 'Сайт', workerFillsProfile: 'Имя, фото и должность работник укажет сам: «Изменить профиль».', done: 'Готово', credsCopied: 'Данные для входа скопированы',
 
     menu: 'Меню', darkTheme: 'Тёмная тема',
+
+    reactions: 'Реакции',
     nav_chat: 'Чат', generalChat: 'Общий чат', generalChatSub: 'Вся команда мастерской', noMessagesYet: 'Сообщений пока нет', sayHello: 'Напишите первое сообщение',
     you: 'Вы', deletedUser: 'Удалённый аккаунт', typing: 'печатает…', photo: 'Фото', peopleSec: 'Люди',
     online: 'в сети', seenLongAgo: 'был(а) давно', seenAt: 'был(а) в', seenYesterday: 'был(а) вчера в', seenOn: 'был(а)', yesterday: 'Вчера',
@@ -114,6 +116,8 @@ const I18N = {
     newWorkerSub: "Faqat kirish. Ism, rasm va lavozimni ishchi o'zi profilda kiritadi.", genPw: "O'ylab topish", pwMin: 'Parol kamida 6 belgi', loginTaken: 'Bunday login allaqachon bor', badLogin: 'Login 3 belgidan: harf, raqam, nuqta, chiziqcha', workerCreated: "Ishchi qo'shildi", giveToWorker: 'Ishchiga kirish maʼlumotlarini bering:', siteLabel: 'Sayt', workerFillsProfile: "Ism, rasm va lavozimni ishchi o'zi kiritadi: «Profilni tahrirlash».", done: 'Tayyor', credsCopied: 'Kirish maʼlumotlari nusxalandi',
 
     menu: 'Menyu', darkTheme: 'Tungi rejim',
+
+    reactions: 'Reaksiyalar',
     nav_chat: 'Chat', generalChat: 'Umumiy chat', generalChatSub: 'Ustaxonaning butun jamoasi', noMessagesYet: "Hozircha xabarlar yo'q", sayHello: 'Birinchi xabarni yozing',
     you: 'Siz', deletedUser: "O'chirilgan akkaunt", typing: 'yozmoqda…', photo: 'Rasm', peopleSec: 'Odamlar',
     online: 'tarmoqda', seenLongAgo: 'ancha oldin kirgan', seenAt: 'soat', seenYesterday: 'kecha soat', seenOn: 'kirgan', yesterday: 'Kecha',
@@ -187,6 +191,8 @@ const I18N = {
     newWorkerSub: 'Sign-in only. The worker fills in name, photo and position in their profile.', genPw: 'Generate', pwMin: 'Password must be at least 6 characters', loginTaken: 'This login already exists', badLogin: 'Login: 3+ characters — letters, digits, dot, dash', workerCreated: 'Worker added', giveToWorker: 'Give the worker these sign-in details:', siteLabel: 'Site', workerFillsProfile: 'The worker sets name, photo and position via “Edit profile”.', done: 'Done', credsCopied: 'Sign-in details copied',
 
     menu: 'Menu', darkTheme: 'Dark theme',
+
+    reactions: 'Reactions',
     nav_chat: 'Chat', generalChat: 'General chat', generalChatSub: 'The whole workshop team', noMessagesYet: 'No messages yet', sayHello: 'Write the first message',
     you: 'You', deletedUser: 'Deleted account', typing: 'is typing…', photo: 'Photo', peopleSec: 'People',
     online: 'online', seenLongAgo: 'last seen a long time ago', seenAt: 'last seen at', seenYesterday: 'last seen yesterday at', seenOn: 'last seen', yesterday: 'Yesterday',

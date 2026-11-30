@@ -205,13 +205,13 @@ function msgsHtml(c) {
     const only = !isOrder && !m.text && m.photos.length;
     out += `<div class="tg-row ${mine ? 'mine' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''} ${fresh(m) ? 'pop' : ''}" data-mid="${m.id}">
       ${group && !mine ? `<span class="tg-row-av">${last ? `<button class="tg-av-btn" data-act="person" data-id="${esc(m.from)}" aria-label="${esc(nameOf(m.from))}">${personAvatar(CH.people[m.from], 'tg-av-sm')}</button>` : ''}</span>` : ''}
-      <div class="tg-bubble ${only ? 'only-photo' : ''} ${isOrder ? 'order' : ''}" data-act="chat-menu" data-id="${m.id}">
+      <div class="tg-bubble ${only && !hasReacts(m) ? 'only-photo' : ''} ${isOrder ? 'order' : ''} ${hasReacts(m) ? 'has-reacts' : ''}" data-act="chat-menu" data-id="${m.id}">
         ${group && !mine && first ? `<button class="tg-from" style="--h:${hue(m.from)}" data-act="person" data-id="${esc(m.from)}">${esc(nameOf(m.from))}</button>` : ''}
         ${isOrder ? orderCardHtml(m) : ''}
         ${m.replyTo ? replyQuote(c, m.replyTo) : ''}
         ${m.photos.length ? `<div class="tg-photos n${Math.min(m.photos.length, 4)}">${m.photos.map(u => `<img src="${esc(media(u))}" alt="" loading="lazy" data-act="lightbox" data-src="${esc(u)}" data-group="chat-${m.id}">`).join('')}</div>` : ''}
-        ${m.text && !isOrder ? `<div class="tg-text">${richText(m.text)}<span class="tg-spacer"></span></div>` : ''}
-        <span class="tg-meta">${m.editedAt ? `<i>${t('edited')}</i>` : ''}${hhmm(m.createdAt)}${mine ? `<span class="tg-ticks ${read ? 'read' : ''}">${icon(read ? 'checks' : 'check')}</span>` : ''}</span>
+        ${m.text && !isOrder ? `<div class="tg-text">${richText(m.text)}${hasReacts(m) ? '' : '<span class="tg-spacer"></span>'}</div>` : ''}
+        ${reactsHtml(m, `<span class="tg-meta">${m.editedAt ? `<i>${t('edited')}</i>` : ''}${hhmm(m.createdAt)}${mine ? `<span class="tg-ticks ${read ? 'read' : ''}">${icon(read ? 'checks' : 'check')}</span>` : ''}</span>`)}
       </div>
     </div>`;
   });
@@ -263,6 +263,70 @@ function viewChat() {
   </div>`;
 }
 
+/* ---------- реакции ---------- */
+const REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🔥', '🙏', '👏'];
+const hasReacts = (m) => !!(m.reactions && Object.keys(m.reactions).length);
+// что уже было показано: новые реакции и изменившиеся числа появляются с анимацией
+const RSEEN = {};
+function reactsHtml(m, meta) {
+  if (!hasReacts(m)) return meta;
+  const prev = RSEEN[m.id];
+  const chips = REACTIONS.filter(e => (m.reactions[e] || []).length).map(e => {
+    const who = m.reactions[e];
+    const mineR = who.includes(CH.me);
+    const fresh = prev && (prev[e] || 0) !== who.length;
+    const names = who.map(nameOf).join(', ');
+    return `<button class="tg-react ${mineR ? 'mine' : ''} ${fresh ? 'pop' : ''}" data-act="react" data-id="${m.id}" data-e="${e}" title="${esc(names)}" aria-label="${e} ${who.length}: ${esc(names)}" aria-pressed="${mineR}"><span class="tg-react-e">${e}</span><span class="tg-react-n">${who.length}</span></button>`;
+  }).join('');
+  RSEEN[m.id] = Object.fromEntries(Object.entries(m.reactions).map(([e, w]) => [e, w.length]));
+  return `<div class="tg-reacts">${chips}${meta.replace('class="tg-meta"', 'class="tg-meta static"')}</div>`;
+}
+// поставить / снять реакцию: сразу на экране, затем на сервере
+async function toggleReact(mid, emoji, at) {
+  const c = chatById(S.chatId), list = c && CH.msgs[c.id], m = list && list.find(x => x.id === mid);
+  if (!m || m.deleted) return;
+  const before = JSON.parse(JSON.stringify(m.reactions || {}));
+  const re = JSON.parse(JSON.stringify(before));
+  const had = (re[emoji] || []).includes(CH.me);
+  for (const k of Object.keys(re)) { re[k] = re[k].filter(l => l !== CH.me); if (!re[k].length) delete re[k]; }
+  if (!had) re[emoji] = [...(re[emoji] || []), CH.me];
+  m.reactions = re;
+  if (!had && at) burst(at.x, at.y, emoji);
+  paintMsgs(false);
+  try {
+    const r = await api('POST', `/chat/${c.id}/messages/${mid}/react`, { emoji });
+    m.reactions = r.reactions; paintMsgs(false);
+  } catch (err) {
+    m.reactions = before; paintMsgs(false);
+    toast(t('error') + ': ' + err.message, 'error');
+  }
+}
+// всплеск: большая реакция вылетает из точки нажатия, вокруг разлетаются маленькие
+function burst(x, y, emoji) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = document.createElement('div');
+  el.className = 'tg-burst';
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  let html = `<span class="tg-burst-big">${emoji}</span>`;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.random() * .5, d = 46 + Math.random() * 34;
+    html += `<span class="tg-burst-p" style="--dx:${Math.round(Math.cos(a) * d)}px;--dy:${Math.round(Math.sin(a) * d)}px;--r:${Math.round(Math.random() * 60 - 30)}deg;animation-delay:${Math.round(Math.random() * 60)}ms">${emoji}</span>`;
+  }
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 1100);
+}
+const bubbleCenter = (b) => { const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+// удаление: сообщение плавно схлопывается
+function animateRemove(mid) {
+  const row = $(`.tg-row[data-mid="${CSS.escape(mid)}"]`);
+  if (!row || matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  row.style.height = row.offsetHeight + 'px';
+  void row.offsetHeight;
+  row.classList.add('removing');
+  return new Promise(r => setTimeout(r, 320));
+}
+
 /* ---------- обновление без полной перерисовки ---------- */
 function updateChatBadge() {
   const n = chatUnread();
@@ -294,6 +358,29 @@ function paintDown() {
   d.classList.toggle('show', !CH.stick);
   d.innerHTML = icon('chevronDown') + (CH.newBelow ? `<span class="tg-badge">${CH.newBelow}</span>` : '');
 }
+// список чатов: переписка с новым сообщением плавно переезжает наверх и подсвечивается
+const LASTSEEN = {};
+function paintList(list) {
+  const st = list.scrollTop;
+  const before = {};
+  $$('.tg-item[data-id]', list).forEach(el => { before[el.dataset.id] = el.getBoundingClientRect().top; });
+  list.innerHTML = chatListHtml();
+  list.scrollTop = st;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const c of CH.chats) {
+    const lastId = c.last && c.last.id;
+    const el = $(`.tg-item[data-id="${CSS.escape(c.id)}"]`, list);
+    if (el && LASTSEEN[c.id] !== undefined && lastId && LASTSEEN[c.id] !== lastId && !calm) el.classList.add('fresh-item');
+    LASTSEEN[c.id] = lastId || null;
+  }
+  if (calm) return;
+  $$('.tg-item[data-id]', list).forEach(el => {
+    const b = before[el.dataset.id];
+    if (b == null) return;
+    const d = b - el.getBoundingClientRect().top;
+    if (Math.abs(d) > 2 && el.animate) el.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+  });
+}
 function chatPaint() {
   updateChatBadge();
   if (S.view !== 'chat' || !S.role) return;
@@ -301,7 +388,7 @@ function chatPaint() {
   // открыт другой чат, чем в разметке — перерисовать страницу целиком
   if (!!c !== !!$('#chat-head') || (c && $('#chat-msgs') && $('#chat-msgs').dataset.chat !== c.id)) { render(true); return; }
   const list = $('#chat-list');
-  if (list) { const st = list.scrollTop; list.innerHTML = chatListHtml(); list.scrollTop = st; }
+  if (list) paintList(list);
   if (c) { $('#chat-head').innerHTML = chatHeadHtml(c); paintMsgs(); }
 }
 // после полной перерисовки: прокрутка и высота поля ввода
@@ -413,6 +500,14 @@ function chatEvent(d) {
       if (!(S.view === 'chat' && S.chatId === c.id)) toast(`${nameOf(m.from)}: ${msgSummary(m).slice(0, 80)}`, 'info');
     } else if (!CH.stick) CH.newBelow++;
   }
+  // чужое удаление в открытой переписке: сначала схлопнуть строку, потом обновить
+  if (d.type === 'del' && d.message.from !== CH.me && S.view === 'chat' && S.chatId === c.id && $(`.tg-row[data-mid="${CSS.escape(d.message.id)}"]`)) {
+    animateRemove(d.message.id).then(() => {
+      if (list) { const i = list.findIndex(x => x.id === d.message.id); if (i >= 0) list[i] = d.message; }
+      if (c.last && c.last.id === d.message.id) loadChats(); else chatPaint();
+    });
+    return;
+  }
   if (d.type === 'edit' || d.type === 'del') {
     if (list) { const i = list.findIndex(x => x.id === d.message.id); if (i >= 0) list[i] = d.message; }
     if (c.last && c.last.id === d.message.id) {
@@ -423,6 +518,18 @@ function chatEvent(d) {
     (CH.reads[c.id] ||= {})[d.login] = d.seq;
     if (d.login === CH.me) { c.myRead = d.seq; if (c.last && d.seq >= c.last.seq) c.unread = 0; }
     else c.othersRead = Math.max(c.othersRead || 0, d.seq);
+  }
+  if (d.type === 'react') {
+    const m = list && list.find(x => x.id === d.messageId);
+    if (m) {
+      m.reactions = d.reactions;
+      // кто-то поставил реакцию на моё сообщение, пока я смотрю — маленький всплеск
+      if (viewing && d.login !== CH.me && m.from === CH.me) {
+        const got = Object.keys(d.reactions).find(e => d.reactions[e].includes(d.login));
+        const bub = $(`.tg-row[data-mid="${CSS.escape(m.id)}"] .tg-bubble`);
+        if (got && bub) { const p = bubbleCenter(bub); burst(p.x, p.y, got); }
+      }
+    }
   }
   if (d.type === 'typing') {
     CH.typing[c.id] = { login: d.login, until: Date.now() + 5000 };
@@ -527,13 +634,22 @@ function openMsgMenu(id, x, y) {
   const el = document.createElement('div');
   el.className = 'tg-menu';
   el.setAttribute('role', 'menu');
-  el.innerHTML = items.map(([op, ic, label]) => `<button role="menuitem" data-op="${op}" class="${op === 'del' ? 'danger' : ''}">${icon(ic)}${label}</button>`).join('');
+  const myR = Object.keys(m.reactions || {}).find(e => m.reactions[e].includes(CH.me));
+  el.innerHTML = `<div class="tg-menu-reacts" role="group" aria-label="${t('reactions')}">${REACTIONS.map((e, i) => `<button data-react="${e}" class="${myR === e ? 'on' : ''}" style="--i:${i}" aria-label="${e}" aria-pressed="${myR === e}">${e}</button>`).join('')}</div>`
+    + items.map(([op, ic, label]) => `<button role="menuitem" data-op="${op}" class="${op === 'del' ? 'danger' : ''}">${icon(ic)}${label}</button>`).join('');
   document.body.appendChild(el);
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
-  el.querySelector('button').focus();
+  el.querySelector('[data-op]').focus();
   el.addEventListener('click', async (e) => {
+    const rb = e.target.closest('[data-react]');
+    if (rb) {
+      closeMsgMenu();
+      const bub = $(`.tg-row[data-mid="${CSS.escape(id)}"] .tg-bubble`);
+      toggleReact(id, rb.dataset.react, bub ? bubbleCenter(bub) : null);
+      return;
+    }
     const b = e.target.closest('[data-op]');
     if (!b) return;
     closeMsgMenu();
@@ -545,6 +661,7 @@ function openMsgMenu(id, x, y) {
       if (!await confirmBox({ title: t('deleteMsg'), text: t('deleteMsgSub'), ok: t('delete') })) return;
       try {
         await api('DELETE', `/chat/${c.id}/messages/${id}`);
+        await animateRemove(id);
         const list = CH.msgs[c.id] || [], i = list.findIndex(z => z.id === id);
         if (i >= 0) list[i] = { ...list[i], deleted: true };
         if (CH.reply === id) CH.reply = null;
@@ -677,6 +794,7 @@ const CHAT_ACTS = {
   // меню сообщения открывается только зажатием (телефон) или правой кнопкой мыши (компьютер), как в Telegram;
   // обычное нажатие ничего не делает
   'chat-menu': () => {},
+  react: (el, e) => { e.stopPropagation(); const r = el.getBoundingClientRect(); toggleReact(el.dataset.id, el.dataset.e, el.classList.contains('mine') ? null : { x: r.left + r.width / 2, y: r.top }); },
 };
 document.addEventListener('contextmenu', e => {
   const b = e.target.closest('.tg-bubble');
@@ -686,34 +804,92 @@ document.addEventListener('contextmenu', e => {
   openMsgMenu(b.dataset.id, e.clientX, e.clientY);
 });
 // Зажатие сообщения на телефоне — меню, как в Telegram
-const LP = { timer: null, press: null, x: 0, y: 0, until: 0, bubble: null };
+// Жесты на сообщениях (телефон):
+//   зажатие — меню с реакциями; двойное нажатие — ❤️; свайп влево — ответить на сообщение.
+const LP = { timer: null, press: null, x: 0, y: 0, until: 0, bubble: null, row: null, swipe: 0, moved: false, lastTap: null };
 function lpCancel() {
   clearTimeout(LP.timer); clearTimeout(LP.press);
   if (LP.bubble) LP.bubble.classList.remove('pressing');
-  LP.bubble = null;
+}
+const SWIPE_MAX = 78, SWIPE_GO = 54;
+function swipeReset(row) {
+  if (!row) return;
+  row.style.transition = 'transform .35s cubic-bezier(.22, 1.2, .36, 1)';
+  row.style.transform = '';
+  const ic = $('.tg-swipe-ic', row);
+  if (ic) { ic.style.opacity = '0'; setTimeout(() => ic.remove(), 300); }
+  setTimeout(() => { row.style.transition = ''; }, 360);
 }
 document.addEventListener('touchstart', e => {
   const b = e.target.closest('.tg-bubble');
-  if (!b || e.touches.length !== 1 || e.target.closest('a, button, img')) return;
+  // ссылки, фото, реакции, опрос и цитата — со своими действиями; имя отправителя — зажатие можно
+  if (!b || e.touches.length !== 1 || e.target.closest('a, img, .tg-react, .tg-opt, .tg-quote, .tg-ocard-title, .tg-ocard-open')) { LP.bubble = null; return; }
   lpCancel();
   const t0 = e.touches[0];
-  Object.assign(LP, { x: t0.clientX, y: t0.clientY, bubble: b });
+  Object.assign(LP, { x: t0.clientX, y: t0.clientY, bubble: b, row: b.closest('.tg-row'), swipe: 0, moved: false, onName: !!e.target.closest('.tg-from') });
   LP.press = setTimeout(() => b.classList.add('pressing'), 120);
   LP.timer = setTimeout(() => {
     b.classList.remove('pressing');
     LP.until = Date.now() + 700;
+    LP.bubble = null;
     try { navigator.vibrate && navigator.vibrate(12); } catch {}
     openMsgMenu(b.dataset.id, LP.x, LP.y);
-    LP.bubble = null;
   }, 430);
 }, { passive: true });
 document.addEventListener('touchmove', e => {
   if (!LP.bubble) return;
-  const t0 = e.touches[0];
-  if (Math.abs(t0.clientX - LP.x) > 10 || Math.abs(t0.clientY - LP.y) > 10) lpCancel();
+  const t0 = e.touches[0], dx = t0.clientX - LP.x, dy = t0.clientY - LP.y;
+  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) { LP.moved = true; lpCancel(); }
+  // свайп влево — ответить (только горизонтальное движение)
+  if (LP.swipe || (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.4)) {
+    const row = LP.row;
+    if (!row) return;
+    LP.swipe = Math.max(-SWIPE_MAX, Math.min(0, dx * 0.85));
+    row.style.transition = 'none';
+    row.style.transform = `translateX(${LP.swipe}px)`;
+    let ic = $('.tg-swipe-ic', row);
+    if (!ic) { ic = document.createElement('span'); ic.className = 'tg-swipe-ic'; ic.innerHTML = icon('reply'); row.appendChild(ic); }
+    const p = Math.min(1, -LP.swipe / SWIPE_GO);
+    ic.style.opacity = String(p);
+    ic.style.transform = `translateY(-50%) scale(${0.5 + p * 0.5})`;
+    ic.classList.toggle('go', -LP.swipe >= SWIPE_GO);
+  }
 }, { passive: true });
-document.addEventListener('touchend', lpCancel, { passive: true });
-document.addEventListener('touchcancel', lpCancel, { passive: true });
+document.addEventListener('touchend', e => {
+  const b = LP.bubble;
+  lpCancel();
+  if (!b) return;
+  if (LP.swipe) {
+    const row = LP.row, go = -LP.swipe >= SWIPE_GO, id = b.dataset.id;
+    LP.swipe = 0;
+    swipeReset(row);
+    if (go) {
+      try { navigator.vibrate && navigator.vibrate(10); } catch {}
+      CH.reply = id; CH.edit = null; paintCompose();
+      const ta = $('#chat-input'); if (ta) ta.focus();
+    }
+    LP.bubble = null;
+    return;
+  }
+  if (LP.moved || LP.onName || Date.now() < LP.until) { LP.bubble = null; return; }
+  // двойное нажатие — ❤️
+  const now = Date.now(), id = b.dataset.id, last = LP.lastTap;
+  if (last && last.id === id && now - last.t < 300 && Math.abs(last.x - LP.x) < 30 && Math.abs(last.y - LP.y) < 30) {
+    LP.lastTap = null;
+    try { navigator.vibrate && navigator.vibrate(8); } catch {}
+    toggleReact(id, '❤️', { x: LP.x, y: LP.y });
+  } else LP.lastTap = { id, t: now, x: LP.x, y: LP.y };
+  LP.bubble = null;
+}, { passive: true });
+document.addEventListener('touchcancel', () => { lpCancel(); if (LP.swipe) { swipeReset(LP.row); LP.swipe = 0; } LP.bubble = null; }, { passive: true });
+// на компьютере — двойной щелчок
+document.addEventListener('dblclick', e => {
+  const b = e.target.closest('.tg-bubble');
+  if (!b || e.target.closest('a, button, img')) return;
+  if (matchMedia('(hover: none)').matches) return; // на телефоне двойное нажатие обрабатывается выше
+  try { getSelection().removeAllRanges(); } catch {}
+  toggleReact(b.dataset.id, '❤️', { x: e.clientX, y: e.clientY });
+});
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.tg-menu') && Date.now() >= LP.until) closeMsgMenu(); }, true);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('.tg-menu')) { closeMsgMenu(); e.stopPropagation(); return; }

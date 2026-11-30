@@ -1395,3 +1395,58 @@ img.ld { opacity: 1; }
 .tg-bubble { transition: transform .18s var(--out), filter .18s; }
 .tg-bubble.pressing { transform: scale(.96); filter: brightness(.95); }
 [data-theme="dark"] .tg-bubble.pressing { filter: brightness(1.15); }
+
+/* ================= Чат: реакции и жесты ================= */
+.tg-reacts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; }
+.tg-bubble.order .tg-reacts { padding: 0 10px; }
+.tg-meta.static { position: static; margin-left: auto; padding-left: 6px; align-self: flex-end; }
+.tg-bubble.order .tg-reacts .tg-meta.static { padding: 0; }
+.tg-react { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px 0 6px; border-radius: 13px;
+  background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--accent); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+  transition: background .2s, color .2s, transform .15s var(--out); }
+.tg-row.mine .tg-react { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.tg-react.mine { background: var(--accent); color: #fff; }
+.tg-react:active { transform: scale(.9); }
+.tg-react-e { font-size: 15px; line-height: 1; }
+.tg-react.pop { animation: reactPop .5s var(--spring) both; }
+.tg-react.pop .tg-react-e { animation: reactEmoji .6s var(--spring) both; }
+@keyframes reactPop { 0% { transform: scale(.3); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes reactEmoji { 0% { transform: scale(.4) rotate(-25deg); } 55% { transform: scale(1.35) rotate(8deg); } 100% { transform: none; } }
+
+/* ряд реакций в меню */
+.tg-menu-reacts { display: flex; gap: 2px; padding: 4px 4px 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+.tg-menu .tg-menu-reacts button { width: 38px; height: 38px; padding: 0; justify-content: center; border-radius: 50%; font-size: 22px; gap: 0;
+  animation: reactIn .38s var(--spring) both; animation-delay: calc(var(--i) * 30ms); transition: transform .15s var(--out), background .15s; }
+.tg-menu .tg-menu-reacts button:hover, .tg-menu .tg-menu-reacts button:focus-visible { transform: scale(1.25); background: transparent; }
+.tg-menu .tg-menu-reacts button.on { background: var(--accent-soft); }
+.tg-menu .tg-menu-reacts button:active { transform: scale(.9); }
+@keyframes reactIn { from { opacity: 0; transform: translateY(8px) scale(.4); } }
+
+/* всплеск реакции */
+.tg-burst { position: fixed; z-index: 500; width: 0; height: 0; pointer-events: none; }
+.tg-burst span { position: absolute; left: 0; top: 0; line-height: 1; transform: translate(-50%, -50%); }
+.tg-burst-big { font-size: 64px; animation: burstBig .95s var(--out) forwards; filter: drop-shadow(0 6px 14px rgba(0,0,0,.18)); }
+.tg-burst-p { font-size: 16px; opacity: 0; animation: burstP .8s var(--out) forwards; }
+@keyframes burstBig { 0% { transform: translate(-50%, -50%) scale(.2); opacity: 0; } 25% { transform: translate(-50%, -60%) scale(1.25); opacity: 1; }
+  45% { transform: translate(-50%, -62%) scale(.95); } 70% { opacity: 1; } 100% { transform: translate(-50%, -130%) scale(1.05); opacity: 0; } }
+@keyframes burstP { 0% { opacity: 1; transform: translate(-50%, -50%) scale(.4); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--r)) scale(1); } }
+
+/* свайп влево — ответить */
+.tg-row { position: relative; will-change: transform; }
+.tg-swipe-ic { position: absolute; right: -54px; top: 50%; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); opacity: 0; transform: translateY(-50%) scale(.5); transition: background .15s, opacity .2s; }
+.tg-swipe-ic .ic { width: 18px; height: 18px; }
+.tg-swipe-ic.go { background: var(--accent); color: #fff; }
+
+/* удаление — схлопывание */
+.tg-row.removing { overflow: hidden; transition: height .3s var(--out), opacity .22s ease, margin .3s var(--out), transform .3s var(--out); height: 0 !important; opacity: 0; margin: 0; transform: scale(.92); }
+
+/* список чатов: подсветка переписки с новым сообщением */
+.tg-item.fresh-item { animation: itemFresh 1.2s ease; }
+@keyframes itemFresh { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }
+.tg-item.on.fresh-item { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-react.pop, .tg-react.pop .tg-react-e, .tg-menu .tg-menu-reacts button, .tg-item.fresh-item { animation: none !important; }
+}
