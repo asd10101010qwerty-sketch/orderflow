@@ -675,8 +675,10 @@ const CHAT_ACTS = {
     row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
   },
   'chat-menu': (el, e) => {
-    if (e.target.closest('a, img, .tg-quote')) return;
-    if (getSelection && String(getSelection()).length) return; // выделяют текст — не мешаем
+    if (Date.now() < LP.until) return; // меню уже открыто зажатием
+    if (e.target.closest('a, img, .tg-quote, button')) return;
+    // на компьютере не мешаем выделять текст мышью; на телефоне выделение отключено
+    if (!matchMedia('(hover: none)').matches && getSelection && String(getSelection()).length) return;
     openMsgMenu(el.dataset.id, e.clientX, e.clientY);
   },
 };
@@ -684,9 +686,39 @@ document.addEventListener('contextmenu', e => {
   const b = e.target.closest('.tg-bubble');
   if (!b || e.target.closest('a')) return;
   e.preventDefault();
+  if (Date.now() < LP.until) return; // уже открыто зажатием (Android шлёт и то и другое)
   openMsgMenu(b.dataset.id, e.clientX, e.clientY);
 });
-document.addEventListener('pointerdown', e => { if (!e.target.closest('.tg-menu')) closeMsgMenu(); }, true);
+// Зажатие сообщения на телефоне — меню, как в Telegram
+const LP = { timer: null, press: null, x: 0, y: 0, until: 0, bubble: null };
+function lpCancel() {
+  clearTimeout(LP.timer); clearTimeout(LP.press);
+  if (LP.bubble) LP.bubble.classList.remove('pressing');
+  LP.bubble = null;
+}
+document.addEventListener('touchstart', e => {
+  const b = e.target.closest('.tg-bubble');
+  if (!b || e.touches.length !== 1 || e.target.closest('a, button, img')) return;
+  lpCancel();
+  const t0 = e.touches[0];
+  Object.assign(LP, { x: t0.clientX, y: t0.clientY, bubble: b });
+  LP.press = setTimeout(() => b.classList.add('pressing'), 120);
+  LP.timer = setTimeout(() => {
+    b.classList.remove('pressing');
+    LP.until = Date.now() + 700;
+    try { navigator.vibrate && navigator.vibrate(12); } catch {}
+    openMsgMenu(b.dataset.id, LP.x, LP.y);
+    LP.bubble = null;
+  }, 430);
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!LP.bubble) return;
+  const t0 = e.touches[0];
+  if (Math.abs(t0.clientX - LP.x) > 10 || Math.abs(t0.clientY - LP.y) > 10) lpCancel();
+}, { passive: true });
+document.addEventListener('touchend', lpCancel, { passive: true });
+document.addEventListener('touchcancel', lpCancel, { passive: true });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.tg-menu') && Date.now() >= LP.until) closeMsgMenu(); }, true);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('.tg-menu')) { closeMsgMenu(); e.stopPropagation(); return; }
   if (e.target.id !== 'chat-input') return;

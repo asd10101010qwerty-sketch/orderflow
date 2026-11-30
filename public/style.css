@@ -1386,3 +1386,12 @@ img.ld { opacity: 1; }
 .tg-opt.pending { opacity: .6; pointer-events: none; }
 .tg-opt.pending .tg-opt-ck { animation: ckWait .9s ease-in-out infinite; }
 @keyframes ckWait { 50% { transform: scale(.85); } }
+
+/* сообщения на телефоне: одно касание — меню, зажатие — тоже меню; без системного выделения текста */
+@media (hover: none) {
+  .tg-bubble { cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .tg-bubble a { -webkit-touch-callout: default; }
+}
+.tg-bubble { transition: transform .18s var(--out), filter .18s; }
+.tg-bubble.pressing { transform: scale(.96); filter: brightness(.95); }
+[data-theme="dark"] .tg-bubble.pressing { filter: brightness(1.15); }
