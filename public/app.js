@@ -91,6 +91,8 @@ function statusBadge(st, forAction) {
 const prioBadge = (p) => p && p !== 'normal' ? `<span class="badge pr-${p}">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>` : '';
 const gallery = (arr, group, sm) => arr && arr.length ? `<div class="gallery ${sm ? 'sm' : ''}">${arr.map(u => `<img src="${esc(media(u))}" loading="lazy" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${esc(group)}">`).join('')}</div>` : '';
 const isBoss = () => S.role === 'director' || S.role === 'deputy';
+// цены, оплаты и доходы — директор и заместитель
+const seesMoney = isBoss;
 
 /* ---------- API ---------- */
 // В мобильном приложении config.js задаёт адрес сервера; вход там по токену, а не по cookie.
@@ -497,7 +499,7 @@ async function submitLogin(form) {
 const ROUTES = { work: '/work', orders: '/work/orders', workers: '/workers', chat: '/chat', cabinet: '/cabinet', tasks: '/tasks', history: '/history', admin: '/admin' };
 const ROLE_VIEWS = {
   worker: ['orders', 'order', 'tasks', 'chat', 'cabinet', 'history'],
-  deputy: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet'],
+  deputy: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet', 'admin'],
   director: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet', 'admin'],
 };
 function routeFromUrl() {
@@ -546,7 +548,7 @@ function navItems() {
     return [['orders', 'box', t('nav_orders'), 0], ['tasks', 'list', t('nav_tasks'), open], ['chat', 'chats', t('nav_chat'), chatUnread()], ['cabinet', 'user', t('nav_cabinet'), myActive().length], ['history', 'history', t('nav_history'), 0]];
   }
   const items = [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0], ['chat', 'chats', t('nav_chat'), chatUnread()]];
-  if (S.role === 'director') items.push(['admin', 'wallet', t('nav_admin'), 0]);
+  if (seesMoney()) items.push(['admin', 'wallet', t('nav_admin'), 0]);
   return [...items, ['cabinet', 'user', t('nav_cabinet'), 0]];
 }
 function meCard() {
@@ -1065,9 +1067,9 @@ function viewAdmin() {
       </section>
     </div>`;
 }
-// блок оплаты на странице заказа (только директор)
+// блок оплаты на странице заказа (директор и заместитель)
 function orderMoneyHtml(o) {
-  if (S.role !== 'director') return '';
+  if (!seesMoney()) return '';
   const paid = paidOf(o), price = o.price || 0, left = Math.max(0, price - paid);
   const pct = price ? Math.min(100, Math.round(paid / price * 100)) : 0;
   const pays = (o.payments || []).slice().sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt));
@@ -1385,7 +1387,7 @@ function editorBody() {
       <div class="grid-4">
         ${fieldHtml(t('quantity'), 'hash', 'type="number" min="0" step="any" inputmode="decimal" data-f="quantity"', v0(d.quantity))}
         ${fieldHtml(t('unit'), '', `data-f="unit" placeholder="${t('unitPh')}"`, d.unit)}
-        ${S.role === 'director' ? fieldHtml(`${t('price')}, ${t('currency')}`, 'wallet', 'type="number" min="0" step="1" inputmode="numeric" data-f="price"', v0(d.price)) : ''}
+        ${seesMoney() ? fieldHtml(`${t('price')}, ${t('currency')}`, 'wallet', 'type="number" min="0" step="1" inputmode="numeric" data-f="price"', v0(d.price)) : ''}
         ${fieldHtml(t('deadline'), 'calendar', 'type="date" data-f="deadline"', d.deadline)}
       </div>
       <div class="field"><label>${icon('flag')}${t('priority')}</label>${prioPick(d.priority || 'normal')}</div></div>
@@ -1780,7 +1782,7 @@ const ACTS = {
   'new-order': () => { if (isBoss()) openOrderEditor(null); },
   'open-order': (el) => go('order', { orderId: el.dataset.id, orderNum: null, gi: 0 }),
   period: (el) => { S.period = el.dataset.v; render(true); },
-  pay: (el) => { if (S.role === 'director') openPayment(el.dataset.id); },
+  pay: (el) => { if (seesMoney()) openPayment(el.dataset.id); },
   'del-pay': async (el) => {
     if (!await confirmBox({ title: t('confirmDeletePayment'), text: t('confirmDeletePaymentSub'), ok: t('delete') })) return;
     try { await api('DELETE', `/orders/${el.dataset.o}/payments/${el.dataset.p}`); toast(t('paymentDeleted')); load(true); }
