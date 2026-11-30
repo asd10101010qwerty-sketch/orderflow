@@ -1,3 +1,4 @@
+// Сборка: Next.js (Framework Preset = Next.js в настройках Vercel).
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // драйверы базы подключаются как есть, без сборки в бандл
