@@ -674,13 +674,9 @@ const CHAT_ACTS = {
     row.scrollIntoView({ block: 'center', behavior: 'smooth' });
     row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
   },
-  'chat-menu': (el, e) => {
-    if (Date.now() < LP.until) return; // меню уже открыто зажатием
-    if (e.target.closest('a, img, .tg-quote, button')) return;
-    // на компьютере не мешаем выделять текст мышью; на телефоне выделение отключено
-    if (!matchMedia('(hover: none)').matches && getSelection && String(getSelection()).length) return;
-    openMsgMenu(el.dataset.id, e.clientX, e.clientY);
-  },
+  // меню сообщения открывается только зажатием (телефон) или правой кнопкой мыши (компьютер), как в Telegram;
+  // обычное нажатие ничего не делает
+  'chat-menu': () => {},
 };
 document.addEventListener('contextmenu', e => {
   const b = e.target.closest('.tg-bubble');
