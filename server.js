@@ -1,5 +1,11 @@
 // OrderFlow — локальный сервер без зависимостей.
-// Внутренняя база: data/db.json, фотографии: data/uploads.
+// Внутренняя база: data/db.json, фотографии: data/uploads,
+// учётные записи: data/users.json (пароли только в виде хешей scrypt), сессии: data/sessions.json.
+//
+// Управление входом (из папки проекта):
+//   node server.js add-user <логин> <пароль> <director|deputy|worker>   — добавить или сменить пароль
+//   node server.js remove-user <логин>
+//   node server.js list-users
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -12,6 +18,8 @@ const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data');
 const UPLOADS = path.join(DATA, 'uploads');
 const DB_FILE = path.join(DATA, 'db.json');
+const USERS_FILE = path.join(DATA, 'users.json');
+const SESS_FILE = path.join(DATA, 'sessions.json');
 
 fs.mkdirSync(UPLOADS, { recursive: true });
 
@@ -48,11 +56,115 @@ const uid = () => crypto.randomBytes(6).toString('hex');
 const now = () => new Date().toISOString();
 const str = (v, max = 4000) => (v == null ? '' : String(v)).slice(0, max).trim();
 const num = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
+
+// ---------- учётные записи ----------
+const ROLES = ['director', 'deputy', 'worker'];
+const readJson = (file, fallback) => { try { return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback; } catch (e) { console.error('Не удалось прочитать', path.basename(file), e.message); return fallback; } };
+const writeJson = (file, obj) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2)); fs.renameSync(tmp, file); };
+let users = readJson(USERS_FILE, { users: [] }).users || [];
+const saveUsers = () => writeJson(USERS_FILE, { users });
+// Логин без учёта регистра; телефон можно вводить с пробелами, скобками и кодом +998.
+function normLogin(v) {
+  let s = String(v == null ? '' : v).trim().toLowerCase();
+  if (/^[\d\s+()-]+$/.test(s)) { s = s.replace(/\D/g, ''); if (s.length === 12 && s.startsWith('998')) s = s.slice(3); }
+  return s.slice(0, 60);
+}
+const hashPw = (pw, salt) => crypto.scryptSync(String(pw), salt, 64).toString('hex');
+function checkPw(user, pw) {
+  const a = Buffer.from(hashPw(pw, user.salt), 'hex'), b = Buffer.from(user.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const findUser = (login) => users.find(u => u.login === normLogin(login));
+// У каждого входа работника есть карточка в списке работников.
+function ensureWorkerFor(user) {
+  if (user.role !== 'worker') return null;
+  let w = db.workers.find(x => x.id === user.workerId);
+  if (!w) {
+    const n = db.workers.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1;
+    w = { id: uid(), num: n, name: '', position: '', phone: /^\d+$/.test(user.login) ? user.login : '', createdAt: now() };
+    db.workers.push(w); user.workerId = w.id; saveUsers(); save();
+  }
+  return w;
+}
+
+const meInfo = (u, w) => ({ login: u.login, role: u.role, workerId: w ? w.id : null, profile: u.profile || { name: '', about: '', avatar: '' } });
+
+// ---------- сессии (в файле хранится только хеш токена) ----------
+const SESSION_DAYS = 30;
+const tokenHash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+let sessions = readJson(SESS_FILE, {});
+const saveSessions = () => writeJson(SESS_FILE, sessions);
+function dropExpired() {
+  let changed = false;
+  for (const [k, v] of Object.entries(sessions)) if (v.exp < Date.now()) { delete sessions[k]; changed = true; }
+  if (changed) saveSessions();
+}
+dropExpired();
+function newSession(user) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  sessions[tokenHash(token)] = { login: user.login, exp: Date.now() + SESSION_DAYS * 864e5 };
+  saveSessions();
+  return token;
+}
+function cookieToken(req) {
+  const m = /(?:^|;\s*)of_s=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
+  return m ? m[1] : null;
+}
+// Возвращает пользователя текущего запроса или null.
+function sessionUser(req) {
+  const tok = cookieToken(req);
+  if (!tok) return null;
+  const s = sessions[tokenHash(tok)];
+  if (!s || s.exp < Date.now()) return null;
+  const u = findUser(s.login);
+  return u && !u.disabled ? u : null;
+}
+const sessionCookie = (token, maxAge) => `of_s=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+function dropSessionsOf(login) {
+  for (const [k, v] of Object.entries(sessions)) if (v.login === login) delete sessions[k];
+  saveSessions();
+}
+
+// ---------- защита от подбора пароля ----------
+const FAIL_LIMIT = 8, FAIL_WINDOW = 15 * 60 * 1000;
+const fails = new Map(); // ip -> [время неудачных попыток]
+function tooManyFails(ip) {
+  const list = (fails.get(ip) || []).filter(t => Date.now() - t < FAIL_WINDOW);
+  fails.set(ip, list);
+  return list.length >= FAIL_LIMIT;
+}
+const noteFail = (ip) => fails.set(ip, [...(fails.get(ip) || []), Date.now()]);
+
+// ---------- команды управления входом ----------
+if (['add-user', 'remove-user', 'list-users'].includes(process.argv[2])) {
+  const [cmd, rawLogin, pw, role] = process.argv.slice(2);
+  const login = normLogin(rawLogin);
+  if (cmd === 'list-users') {
+    for (const u of users) console.log(`${u.login.padEnd(16)} ${u.role}${u.disabled ? ' (отключён)' : ''}`);
+  } else if (cmd === 'add-user') {
+    if (!login || !pw || !ROLES.includes(role)) { console.log('Использование: node server.js add-user <логин> <пароль> <director|deputy|worker>'); process.exit(1); }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const u = findUser(login);
+    if (u) { Object.assign(u, { salt, hash: hashPw(pw, salt), role, disabled: false }); dropSessionsOf(login); console.log('Пароль обновлён:', login); }
+    else { users.push({ login, role, salt, hash: hashPw(pw, salt), workerId: null, createdAt: now() }); console.log('Добавлен:', login, role); }
+    saveUsers();
+  } else if (cmd === 'remove-user') {
+    users = users.filter(u => u.login !== login); saveUsers(); dropSessionsOf(login); console.log('Удалён:', login);
+  }
+  process.exit(0);
+}
 const photos = (arr) => Array.isArray(arr) ? arr.filter(p => typeof p === 'string' && p.startsWith('/uploads/')).slice(0, 30) : [];
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const prio = (p) => PRIORITIES.includes(p) ? p : 'normal';
 const SIZES = ['small', 'medium', 'large'];
 const size = (v) => SIZES.includes(v) ? v : '';
+// Должен совпадать со списком AVATARS в public/app.js.
+const AVATAR_PRESETS = ['hammer', 'wrench', 'ruler', 'scissors', 'paintbrush', 'sofa', 'truck', 'helmet', 'star', 'heart', 'leaf', 'zap'];
+const avatarVal = (v) => {
+  if (typeof v !== 'string' || !v) return '';
+  if (v.startsWith('p:') && AVATAR_PRESETS.includes(v.slice(2))) return v;
+  return photos([v])[0] || '';
+};
 const hex = (v) => /^#[0-9a-f]{6}$/i.test(v || '') ? v.toLowerCase() : '';
 
 function findAction(actionId) {
@@ -155,7 +267,7 @@ function serveFile(res, base, rel) {
     if (err || !st.isFile()) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': base === UPLOADS ? 'public, max-age=31536000' : 'no-cache',
+      'Cache-Control': base === UPLOADS ? 'private, max-age=31536000' : 'no-cache',
     });
     fs.createReadStream(file).pipe(res);
   });
@@ -165,7 +277,50 @@ function serveFile(res, base, rel) {
 async function api(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // убираем "api"
   const m = req.method;
+  const ip = req.socket.remoteAddress || '';
 
+  // вход
+  if (m === 'POST' && parts[0] === 'login') {
+    if (tooManyFails(ip)) return send(res, 429, { error: 'too_many' });
+    const body = await readBody(req, 4096);
+    const u = findUser(body.login);
+    // для несуществующего логина тоже считаем хеш, чтобы время ответа не выдавало, есть ли такой логин
+    const ok = u ? checkPw(u, body.password || '') : (hashPw(body.password || '', 'x'), false);
+    if (!ok || u.disabled) { noteFail(ip); return send(res, 401, { error: 'bad_credentials' }); }
+    fails.delete(ip);
+    const w = ensureWorkerFor(u);
+    res.setHeader('Set-Cookie', sessionCookie(newSession(u), SESSION_DAYS * 86400));
+    return send(res, 200, meInfo(u, w));
+  }
+  if (m === 'POST' && parts[0] === 'logout') {
+    const tok = cookieToken(req);
+    if (tok && sessions[tokenHash(tok)]) { delete sessions[tokenHash(tok)]; saveSessions(); }
+    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    return send(res, 200, { ok: true });
+  }
+
+  // всё остальное — только после входа
+  const user = sessionUser(req);
+  if (!user) return send(res, 401, { error: 'auth_required' });
+  const boss = user.role === 'director' || user.role === 'deputy';
+  const forbid = () => send(res, 403, { error: 'forbidden' });
+
+  if (m === 'GET' && parts[0] === 'me') {
+    return send(res, 200, meInfo(user, ensureWorkerFor(user)));
+  }
+  // свой профиль: работник меняет свою карточку, руководство — профиль своей учётной записи
+  if (m === 'PUT' && parts[0] === 'profile') {
+    const body = await readBody(req, 64 * 1024);
+    const next = { name: str(body.name, 80), about: str(body.about, 300), avatar: avatarVal(body.avatar) };
+    if (user.role === 'worker') {
+      const w = ensureWorkerFor(user);
+      Object.assign(w, next, { position: str(body.position, 80) });
+      save(); broadcast();
+    } else {
+      user.profile = next; saveUsers();
+    }
+    return send(res, 200, meInfo(user, ensureWorkerFor(user)));
+  }
   if (m === 'GET' && parts[0] === 'state') return send(res, 200, db);
 
   if (m === 'GET' && parts[0] === 'events') {
@@ -190,6 +345,8 @@ async function api(req, res, url) {
 
   // работники
   if (parts[0] === 'workers') {
+    if (!boss) return forbid();
+    if (m === 'DELETE' && user.role !== 'director') return forbid();
     if (m === 'POST' && !parts[1]) {
       const name = str(body.name, 80);
       if (!name && !body.auto) return send(res, 400, { error: 'name required' });
@@ -204,11 +361,15 @@ async function api(req, res, url) {
       if (body.name != null) w.name = str(body.name, 80) || w.name;
       if (body.position != null) w.position = str(body.position, 80);
       if (body.phone != null) w.phone = str(body.phone, 40);
+      if (body.about != null) w.about = str(body.about, 300);
+      if (body.avatar != null) w.avatar = avatarVal(body.avatar);
       save(); broadcast();
       return send(res, 200, w);
     }
     if (m === 'DELETE' && parts[1]) {
       db.workers = db.workers.filter(x => x.id !== parts[1]);
+      for (const u of users) if (u.workerId === parts[1]) { u.disabled = true; dropSessionsOf(u.login); }
+      saveUsers();
       for (const o of db.orders) for (const a of o.actions) {
         a.assignees = a.assignees.filter(x => x.workerId !== parts[1]);
       }
@@ -219,6 +380,8 @@ async function api(req, res, url) {
 
   // заказы
   if (parts[0] === 'orders') {
+    if (!boss) return forbid();
+    if (m === 'DELETE' && user.role !== 'director') return forbid();
     if (m === 'POST' && !parts[1]) {
       const o = cleanOrder(body);
       db.orders.unshift(o); save(); broadcast();
@@ -243,7 +406,9 @@ async function api(req, res, url) {
     if (!found) return send(res, 404, { error: 'not found' });
     const { order, action } = found;
     const op = parts[2];
-    const workerId = str(body.workerId, 40);
+    if (op === 'reopen' && !boss) return forbid();
+    if (op !== 'reopen' && user.role !== 'worker') return forbid();
+    const workerId = user.workerId; // не из тела запроса: работник не может отметить за другого
 
     if (op === 'join') {
       if (!db.workers.some(w => w.id === workerId)) return send(res, 400, { error: 'unknown worker' });
@@ -286,7 +451,10 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
-    if (url.pathname.startsWith('/uploads/')) return serveFile(res, UPLOADS, decodeURIComponent(url.pathname.slice(9)));
+    if (url.pathname.startsWith('/uploads/')) {
+      if (!sessionUser(req)) { res.writeHead(401); return res.end(); }
+      return serveFile(res, UPLOADS, decodeURIComponent(url.pathname.slice(9)));
+    }
     const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
     return serveFile(res, PUBLIC, rel);
   } catch (e) {
@@ -301,6 +469,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('\n  OrderFlow запущен');
   console.log(`  Этот компьютер:   http://localhost:${PORT}`);
   for (const ip of ips) console.log(`  Телефоны в сети:  http://${ip}:${PORT}`);
+  if (!users.length) console.log('\n  ВНИМАНИЕ: нет ни одной учётной записи. Добавьте директора:\n  node server.js add-user <логин> <пароль> director');
   console.log('\n  Не закрывайте это окно, пока работаете.\n');
   if (process.env.OF_OPEN) require('child_process').exec(`start "" http://localhost:${PORT}`);
 });

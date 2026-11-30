@@ -2,6 +2,10 @@
 data/db.json
 data/db.json.*
 data/uploads/
+data/users.json
+data/users.json.*
+data/sessions.json
+data/sessions.json.*
 
 # Служебное
 node_modules/

@@ -4,15 +4,16 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const S = {
   db: { workers: [], orders: [] },
-  role: localStorage.getItem('of_role') || null,
-  workerId: localStorage.getItem('of_worker') || null,
+  role: null, workerId: null, login: '', profile: { name: '', about: '', avatar: '' },
+  authChecked: false, loginErr: '', showPw: false,
   lang: localStorage.getItem('of_lang') || 'ru',
   view: null, orderId: null,
   prio: 'all', sort: 'new', gi: 0, taskFilter: 'all', q: '',
-  online: false, loaded: false, pickNew: false,
+  online: false, loaded: false,
   prev: {},
 };
 if (!I18N[S.lang]) S.lang = 'ru';
+localStorage.removeItem('of_role'); localStorage.removeItem('of_worker');
 
 /* ---------- утилиты ---------- */
 const t = (k) => (I18N[S.lang] && I18N[S.lang][k]) ?? I18N.ru[k] ?? k;
@@ -53,7 +54,28 @@ function workingPeople(list) {
 function hue(s) { let h = 0; for (const c of s || '') h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
 const initials = (n) => (n || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
 const nm = (w) => w ? (w.name || `${t('role_worker')} ${w.num || ''}`.trim()) : '';
-const avatar = (w, cls = '') => w ? `<span class="avatar ${cls}" style="--h:${hue(w.id + (w.num || w.name))}" title="${esc(nm(w))}">${w.name ? esc(initials(w.name)) : (w.num || '?')}</span>` : '';
+// Готовые аватары: иконка на цветном круге. Список ключей совпадает с AVATAR_PRESETS в server.js.
+const AVATARS = [['hammer', '#b45309'], ['wrench', '#475569'], ['ruler', '#0f766e'], ['scissors', '#be185d'], ['paintbrush', '#7c3aed'], ['sofa', '#1f5c4b'],
+  ['truck', '#1d4ed8'], ['helmet', '#ca8a04'], ['star', '#c2410c'], ['heart', '#dc2626'], ['leaf', '#15803d'], ['zap', '#4338ca']];
+function avatarFace(av, fallback) {
+  if (av && av.startsWith('/uploads/')) return { cls: 'photo', style: '', html: `<img src="${esc(av)}" alt="" loading="lazy">` };
+  const pre = av && av.startsWith('p:') && AVATARS.find(a => a[0] === av.slice(2));
+  if (pre) return { cls: 'pre', style: `--av:${pre[1]}`, html: icon(pre[0]) };
+  return { cls: '', style: '', html: fallback };
+}
+const avatar = (w, cls = '') => {
+  if (!w) return '';
+  const f = avatarFace(w.avatar, w.name ? esc(initials(w.name)) : (w.num || '?'));
+  return `<span class="avatar ${cls} ${f.cls}" style="--h:${hue(w.id + (w.num || w.name))};${f.style}" title="${esc(nm(w))}">${f.html}</span>`;
+};
+// аватар директора / зама (их профиль хранится в учётной записи)
+function bossAvatar(cls = '') {
+  const pr = S.profile || {};
+  const f = avatarFace(pr.avatar, pr.name ? esc(initials(pr.name)) : icon(S.role === 'director' ? 'crown' : 'shield'));
+  return `<span class="avatar ${cls} ${f.cls}" style="--h:${S.role === 'director' ? 245 : 200};${f.style}">${f.html}</span>`;
+}
+const myAvatar = (cls = '') => S.role === 'worker' ? avatar(W(S.workerId), cls) : bossAvatar(cls);
+const myName = () => S.role === 'worker' ? nm(W(S.workerId)) : (S.profile.name || t('role_' + S.role));
 function avatarStack(ws, max = 5) {
   if (!ws.length) return '';
   const extra = ws.length - max;
@@ -76,8 +98,29 @@ async function api(method, url, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.status);
+  if (r.status === 401 && url !== '/login' && S.role) { sessionEnded(); }
+  if (!r.ok) { const e = new Error(j.error || r.status); e.status = r.status; throw e; }
   return j;
+}
+function sessionEnded() {
+  S.role = null; S.workerId = null; S.view = null;
+  render(false);
+  toast(t('sessionEnded'), 'info');
+}
+// Проверяет cookie сессии при открытии приложения.
+async function checkAuth() {
+  try {
+    const me = await api('GET', '/me');
+    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile });
+  } catch { /* 401 — нужен вход; сервер недоступен — тоже показываем вход */ }
+  S.authChecked = true;
+  render(false);
+  if (S.role) startData();
+}
+let started = false;
+function startData() {
+  load(false);
+  if (!started) { started = true; connect(); }
 }
 let loadSeq = 0;
 async function load(calm = true) {
@@ -152,9 +195,10 @@ function updateLive() {
 }
 
 function view() {
-  if (!S.role) return viewRoles();
-  if (!S.loaded) return `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`;
-  if (S.role === 'worker' && !W(S.workerId)) { ensureWorker(); return `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`; }
+  const spinner = `<div class="landing"><div class="spinner" style="width:36px;height:36px;color:var(--accent)"></div></div>`;
+  if (!S.authChecked) return spinner;
+  if (!S.role) return viewLogin();
+  if (!S.loaded) return spinner;
   return viewShell();
 }
 
@@ -167,59 +211,45 @@ function emptyState(ic, title, sub, btn = '') {
   return `<div class="empty anim"><div class="empty-ic">${icon(ic)}</div><h3>${title}</h3><p>${sub}</p>${btn}</div>`;
 }
 
-/* ---------- выбор роли ---------- */
-function viewRoles() {
-  const roles = [
-    ['director', 'crown', '#6366f1', '#8b5cf6'],
-    ['deputy', 'shield', '#0ea5e9', '#6366f1'],
-    ['worker', 'helmet', '#f59e0b', '#ef4444'],
-  ];
+/* ---------- вход ---------- */
+function viewLogin() {
   return `<div class="landing">
     <div class="landing-top">${brand()}<div style="display:flex;gap:10px">${langSeg()}${themeBtn()}</div></div>
-    <div class="hero anim"><h1>${t('chooseRole')}</h1><p>${t('chooseRoleSub')}</p></div>
-    <div class="roles anim" style="--i:1">${roles.map(([r, ic, c, c2], i) => `
-      <button class="role-card" data-act="role" data-v="${r}">
-        <div class="role-icon">${icon(ic)}</div>
-        <h3>${t('role_' + r)}</h3>
-        <p>${t('role_' + r + '_d')}</p>
-        <span class="role-go">${t('enter')}${icon('chevronRight')}</span>
-      </button>`).join('')}
-    </div>
+    <form class="login-card anim" id="login-form" novalidate>
+      <div class="login-mark">${icon('lock')}</div>
+      <h1>${t('loginTitle')}</h1>
+      <p class="muted">${t('loginSub')}</p>
+      <div class="field"><label for="lg-login">${t('loginLabel')}</label>
+        <input class="input" id="lg-login" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${t('loginPh')}" aria-describedby="lg-err" required></div>
+      <div class="field"><label for="lg-pass">${t('password')}</label>
+        <div class="pw-wrap"><input class="input" id="lg-pass" name="password" type="${S.showPw ? 'text' : 'password'}" autocomplete="current-password" aria-describedby="lg-err" required>
+          <button type="button" class="pw-eye" data-act="toggle-pw" aria-label="${S.showPw ? t('hidePw') : t('showPw')}" aria-pressed="${S.showPw}">${icon(S.showPw ? 'eyeOff' : 'eye')}</button></div></div>
+      <div class="login-err" id="lg-err" role="alert">${S.loginErr ? icon('alert') + esc(S.loginErr) : ''}</div>
+      <button class="btn btn-primary btn-lg login-btn" type="submit">${t('signIn')}</button>
+    </form>
   </div>`;
 }
-
-/* ---------- работник без регистрации: устройство = работник ---------- */
-let creatingWorker = false;
-async function ensureWorker() {
-  if (creatingWorker) return;
-  creatingWorker = true;
+async function submitLogin(form) {
+  const login = $('#lg-login', form), pass = $('#lg-pass', form), btn = $('.login-btn', form);
+  const showErr = (msg, el) => {
+    S.loginErr = msg;
+    $('#lg-err', form).innerHTML = icon('alert') + esc(msg);
+    [login, pass].forEach(x => x.classList.toggle('err', x === el || !el));
+    (el || pass).focus();
+  };
+  if (!login.value.trim()) return showErr(t('fillBoth'), login);
+  if (!pass.value) return showErr(t('fillBoth'), pass);
+  busy(btn, true);
   try {
-    const w = await api('POST', '/workers', { auto: true });
-    S.workerId = w.id; localStorage.setItem('of_worker', w.id);
-    S.db.workers.push(w); S.view = null;
-  } catch { toast(t('error'), 'error'); }
-  creatingWorker = false;
-  render(false);
-}
-/* (старый выбор профиля больше не используется) */
-function viewPick() {
-  const form = `<div class="person-card anim" style="grid-column:1/-1;flex-direction:column;align-items:stretch;gap:14px;cursor:default">
-      <div class="grid-2">
-        <div class="field"><label>${icon('user')}${t('name')} <span class="req">*</span></label><input class="input" id="nw-name" autocomplete="off"></div>
-        <div class="field"><label>${icon('briefcase')}${t('position')}</label><input class="input" id="nw-pos" autocomplete="off"></div>
-      </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
-        <button class="btn" data-act="pick-cancel">${t('cancel')}</button>
-        <button class="btn btn-primary" data-act="pick-create">${icon('check')}${t('create')}</button>
-      </div></div>`;
-  return `<div class="landing">
-    <div class="landing-top"><button class="btn btn-ghost" data-act="logout">${icon('back')}${t('back')}</button><div style="display:flex;gap:10px">${langSeg()}${themeBtn()}</div></div>
-    <div class="hero anim"><h1>${t('whoAreYou')}</h1><p>${t('whoAreYouSub')}</p></div>
-    <div class="picker"><div class="picker-grid">
-      ${S.db.workers.map((w, i) => `<button class="person-card anim" style="--i:${i + 1}" data-act="pick-worker" data-id="${w.id}">${avatar(w)}<div><div class="name">${esc(nm(w))}</div><div class="sub">${esc(w.position || t('role_worker'))}</div></div></button>`).join('')}
-      ${S.pickNew || !S.db.workers.length ? form : `<button class="person-card add anim" style="--i:${S.db.workers.length + 1}" data-act="pick-new">${icon('userPlus')}${t('newProfile')}</button>`}
-    </div></div>
-  </div>`;
+    const me = await api('POST', '/login', { login: login.value, password: pass.value });
+    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, loginErr: '', showPw: false, view: null, loaded: false });
+    render(false);
+    startData();
+  } catch (err) {
+    busy(btn, false);
+    pass.value = '';
+    showErr(err.status === 429 ? t('tooManyTries') : err.status === 401 ? t('badCreds') : t('error') + ': ' + err.message, err.status === 401 || err.status === 429 ? null : pass);
+  }
 }
 
 /* ---------- каркас ---------- */
@@ -231,12 +261,8 @@ function navItems() {
   return [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0]];
 }
 function meCard() {
-  if (S.role === 'worker') {
-    const w = W(S.workerId);
-    return `${avatar(w)}<div><div class="name">${esc(nm(w))}</div><div class="sub">${t('role_worker')}</div></div>`;
-  }
-  const ic = S.role === 'director' ? 'crown' : 'shield';
-  return `<span class="avatar" style="--h:${S.role === 'director' ? 245 : 200}">${icon(ic)}</span><div><div class="name">${t('role_' + S.role)}</div><div class="sub">OrderFlow</div></div>`;
+  const sub = S.role === 'worker' || S.profile.name ? t('role_' + S.role) : 'OrderFlow';
+  return `<button class="me-btn" data-act="profile" title="${t('editProfile')}">${myAvatar()}<div><div class="name">${esc(myName())}</div><div class="sub">${sub}</div></div></button>`;
 }
 function viewShell() {
   if (!S.view) S.view = S.role === 'worker' ? 'orders' : 'work';
@@ -249,6 +275,7 @@ function viewShell() {
         <div class="mobile-brand">${brand()}</div>
         <div class="spacer"></div>
         ${liveHtml()}${langSeg()}${themeBtn()}
+        <button class="me-mini mobile-only" data-act="profile" aria-label="${t('editProfile')}">${myAvatar('sm')}</button>
         <button class="icon-btn danger mobile-only" data-act="logout" title="${t('logout')}">${icon('logout')}</button>
       </header>
       <div class="page">${pageHtml()}</div>
@@ -548,6 +575,7 @@ function viewWorkers() {
       const done = acts.filter(x => x.a.status === 'done' && x.a.assignees.some(y => y.workerId === w.id)).length;
       return `<div class="card worker-card anim" style="--i:${i + 1}">
         <div class="top">${avatar(w, 'lg')}<div><div class="name">${esc(nm(w))}</div>
+          ${w.position || w.about ? `<div class="w-about">${w.position ? `<b>${esc(w.position)}</b>` : ''}${w.position && w.about ? ' · ' : ''}${esc(w.about || '')}</div>` : ''}
           <div class="status-dot ${doing.length ? 'busy' : 'free'}" style="margin-top:4px"><i></i>${doing.length ? t('st_progress') : t('idle')}</div></div>
           ${S.role === 'director' ? `<button class="icon-btn danger" data-act="del-worker" data-id="${w.id}" title="${t('delete')}">${icon('trash')}</button>` : ''}</div>
         <div class="mini-stats"><div><b>${doing.length}</b><span>${t('st_myActive')}</span></div><div><b>${done}</b><span>${t('completed')}</span></div></div>
@@ -601,7 +629,9 @@ function viewCabinet() {
   const active = myActive();
   const done = myDone();
   const today = done.filter(x => x.a.finishedAt && new Date(x.a.finishedAt).toDateString() === new Date().toDateString()).length;
-  return `<div class="card hello-card anim">${avatar(w, 'lg')}<div style="position:relative"><h2>${t('hello')}, ${esc(nm(w))}</h2><p>${t('cabinetSub')}</p></div></div>
+  return `<div class="card hello-card anim">${avatar(w, 'lg')}<div class="hello-txt"><h2>${t('hello')}, ${esc(nm(w))}</h2>
+      ${w && (w.position || w.about) ? `<p class="hello-about">${w.position ? `<b>${esc(w.position)}</b>` : ''}${w.position && w.about ? ' · ' : ''}${esc(w.about || '')}</p>` : `<p>${t('cabinetSub')}</p>`}</div>
+      <button class="btn hello-edit" data-act="profile">${icon('edit')}${t('editProfile')}</button></div>
     <div class="stats three">
       ${statTile(active.length, t('st_myActive'), 'activity', 'var(--warn)', 1)}
       ${statTile(today, t('st_today'), 'zap', 'var(--accent)', 2)}
@@ -955,6 +985,63 @@ function openOrderInfo(o) {
     foot: `<button class="btn" data-close>${t('close')}</button>`,
   });
 }
+function openProfile() {
+  const w = S.role === 'worker' ? W(S.workerId) : null;
+  const src = w || S.profile;
+  const p = { name: src.name || '', about: src.about || '', avatar: src.avatar || '', position: w ? w.position || '' : '' };
+  const preview = () => {
+    const f = avatarFace(p.avatar, p.name ? esc(initials(p.name)) : (w ? (w.num || '?') : icon(S.role === 'director' ? 'crown' : 'shield')));
+    return `<span class="avatar xl ${f.cls}" style="--h:${w ? hue(w.id + (w.num || w.name)) : 245};${f.style}">${f.html}</span>`;
+  };
+  const choice = (val, inner, label) => `<button type="button" class="av-opt ${p.avatar === val ? 'on' : ''}" data-av="${val}" aria-pressed="${p.avatar === val}" aria-label="${label}" title="${label}">${inner}</button>`;
+  const choices = () => choice('', `<span class="avatar">${p.name ? esc(initials(p.name)) : 'Aa'}</span>`, t('avInitials'))
+    + AVATARS.map(([k, c]) => choice('p:' + k, `<span class="avatar pre" style="--av:${c}">${icon(k)}</span>`, t('avatarLabel') + ' ' + k)).join('')
+    + (p.avatar.startsWith('/uploads/') ? choice(p.avatar, `<span class="avatar photo"><img src="${esc(p.avatar)}" alt=""></span>`, t('avPhoto')) : '')
+    + `<label class="av-opt av-upload" title="${t('avPhoto')}">${icon('camera')}<span>${t('avPhoto')}</span><input type="file" accept="image/*" id="pf-file"></label>`;
+  const m = openModal({
+    ic: 'user', title: t('editProfile'),
+    body: `<div class="pf">
+      <div class="pf-head"><div id="pf-preview">${preview()}</div><div><b id="pf-name-view">${esc(p.name || (w ? nm(w) : t('role_' + S.role)))}</b><small>${t('role_' + S.role)} · ${esc(S.login)}</small></div></div>
+      <div class="field"><label>${t('avatarLabel')}</label><div class="av-grid" id="pf-avatars">${choices()}</div></div>
+      ${fieldHtml(t('name'), 'user', `id="pf-name" maxlength="80" autocomplete="name" placeholder="${t('namePh')}"`, p.name)}
+      ${w ? fieldHtml(t('position'), 'briefcase', `id="pf-pos" maxlength="80" placeholder="${t('positionPh')}"`, p.position) : ''}
+      <div class="field"><label for="pf-about">${icon('note')}${t('about')}</label>
+        <textarea class="input" id="pf-about" rows="3" maxlength="300" placeholder="${t('aboutPh')}">${esc(p.about)}</textarea>
+        <small class="pf-count" id="pf-count">${p.about.length} / 300</small></div>
+    </div>`,
+    foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn btn-primary" data-ok>${icon('check')}${t('save')}</button>`,
+  });
+  const root = m.el;
+  const redraw = () => { $('#pf-preview', root).innerHTML = preview(); $('#pf-avatars', root).innerHTML = choices(); };
+  root.addEventListener('input', e => {
+    if (e.target.id === 'pf-name') { p.name = e.target.value; $('#pf-name-view', root).textContent = p.name || (w ? nm(w) : t('role_' + S.role)); redraw(); }
+    if (e.target.id === 'pf-pos') p.position = e.target.value;
+    if (e.target.id === 'pf-about') { p.about = e.target.value; $('#pf-count', root).textContent = `${p.about.length} / 300`; }
+  });
+  root.addEventListener('click', e => {
+    const o = e.target.closest('[data-av]');
+    if (o) { p.avatar = o.dataset.av; redraw(); }
+  });
+  root.addEventListener('change', async e => {
+    if (e.target.id !== 'pf-file' || !e.target.files[0]) return;
+    const file = e.target.files[0];
+    $('#pf-preview', root).innerHTML = '<span class="avatar xl"><span class="spinner"></span></span>';
+    try {
+      const { url } = await api('POST', '/upload', { data: await compress(file) });
+      p.avatar = url;
+    } catch { toast(t('error'), 'error'); }
+    redraw();
+  });
+  $('[data-ok]', root).onclick = async (e) => {
+    const btn = e.currentTarget; busy(btn, true);
+    try {
+      const me = await api('PUT', '/profile', p);
+      S.profile = me.profile;
+      if (w) Object.assign(w, { name: p.name.trim(), about: p.about.trim(), avatar: p.avatar, position: p.position.trim() });
+      m.close(); toast(t('profileSaved')); render(true); load(true);
+    } catch (err) { busy(btn, false); toast(t('error') + ': ' + err.message, 'error'); }
+  };
+}
 function openAddWorker() {
   const m = openModal({
     ic: 'userPlus', title: t('addWorker'),
@@ -1037,24 +1124,18 @@ async function doAct(id, op, okMsg) {
   load(true);
 }
 const ACTS = {
-  role: (el) => { S.role = el.dataset.v; localStorage.setItem('of_role', S.role); S.view = null; S.pickNew = false; render(false); load(true); },
-  logout: () => {
-    S.role = null; S.view = null; S.q = '';
-    localStorage.removeItem('of_role');
-    render(false);
+  logout: async () => {
+    try { await api('POST', '/logout'); } catch { /* всё равно выходим */ }
+    location.reload(); // сбрасывает данные и живое подключение прошлого пользователя
   },
-  'pick-worker': (el) => { S.workerId = el.dataset.id; localStorage.setItem('of_worker', S.workerId); S.view = null; render(false); },
-  'pick-new': () => { S.pickNew = true; render(true); setTimeout(() => $('#nw-name')?.focus(), 50); },
-  'pick-cancel': () => { S.pickNew = false; render(true); },
-  'pick-create': async (el) => {
-    const name = $('#nw-name');
-    if (!name.value.trim()) { name.classList.add('err', 'shake'); setTimeout(() => name.classList.remove('shake'), 500); toast(t('nameRequired'), 'error'); return; }
-    busy(el, true);
-    try {
-      const w = await api('POST', '/workers', { name: name.value, position: $('#nw-pos').value });
-      S.workerId = w.id; localStorage.setItem('of_worker', w.id); S.pickNew = false; S.view = null;
-      S.db.workers.push(w); render(false);
-    } catch (err) { busy(el, false); toast(t('error') + ': ' + err.message, 'error'); }
+  'toggle-pw': () => {
+    S.showPw = !S.showPw;
+    const inp = $('#lg-pass'), b = $('.pw-eye');
+    inp.type = S.showPw ? 'text' : 'password';
+    b.innerHTML = icon(S.showPw ? 'eyeOff' : 'eye');
+    b.setAttribute('aria-pressed', S.showPw);
+    b.setAttribute('aria-label', S.showPw ? t('hidePw') : t('showPw'));
+    inp.focus();
   },
   nav: (el) => go(el.dataset.v, { orderId: null }),
   lang: (el) => {
@@ -1083,6 +1164,7 @@ const ACTS = {
   finish: (el) => openFinish(el.dataset.id),
   'order-info': (el) => { const o = S.db.orders.find(x => x.id === el.dataset.id); if (o) openOrderInfo(o); },
   'add-worker': () => openAddWorker(),
+  profile: () => openProfile(),
   'del-worker': async (el) => {
     if (!await confirmBox({ title: t('confirmDeleteWorker'), text: t('confirmDeleteWorkerSub'), ok: t('delete') })) return;
     await api('DELETE', '/workers/' + el.dataset.id);
@@ -1101,7 +1183,7 @@ document.addEventListener('click', e => {
 });
 // волна при нажатии
 document.addEventListener('pointerdown', e => {
-  const b = e.target.closest('.btn, .icon-btn, .chip, .nav-item, .role-card, .person-card');
+  const b = e.target.closest('.btn, .icon-btn, .chip, .nav-item');
   if (!b) return;
   const r = b.getBoundingClientRect(), size = Math.max(r.width, r.height);
   const s = document.createElement('span');
@@ -1111,14 +1193,6 @@ document.addEventListener('pointerdown', e => {
   b.style.overflow = 'hidden';
   b.appendChild(s);
   setTimeout(() => s.remove(), 650);
-});
-// подсветка за курсором на карточках ролей
-document.addEventListener('pointermove', e => {
-  const c = e.target.closest && e.target.closest('.role-card');
-  if (!c) return;
-  const r = c.getBoundingClientRect();
-  c.style.setProperty('--mx', e.clientX - r.left + 'px');
-  c.style.setProperty('--my', e.clientY - r.top + 'px');
 });
 document.addEventListener('input', e => {
   if (e.target.id !== 'q') return;
@@ -1138,7 +1212,6 @@ document.addEventListener('keydown', e => {
     const ms = $$('.modal-back:not(.closing)');
     if (ms.length) ms[ms.length - 1]._close();
   }
-  if (e.key === 'Enter' && (e.target.id === 'nw-name' || e.target.id === 'nw-pos')) ACTS['pick-create']($('[data-act="pick-create"]'));
 });
 document.addEventListener('change', e => {
   if (e.target.id !== 'sort') return;
@@ -1148,7 +1221,12 @@ document.addEventListener('change', e => {
 });
 window.addEventListener('resize', () => $$('.seg').forEach(s => placeThumb(s, true)));
 
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'login-form') return;
+  e.preventDefault();
+  submitLogin(e.target);
+});
+
 /* ---------- старт ---------- */
 render(false);
-load(false);
-connect();
+checkAuth();
