@@ -141,7 +141,8 @@ let loadSeq = 0;
 async function load(calm = true) {
   const my = ++loadSeq;
   try {
-    const data = await api('GET', '/state');
+    // склад грузится вместе с заказами — только у руководства
+    const [data] = await Promise.all([api('GET', '/state'), loadStockData()]);
     if (my !== loadSeq) return;
     S.db = data; S.loaded = true;
     if (S.role) render(calm);
@@ -496,11 +497,11 @@ async function submitLogin(form) {
 
 /* ---------- адреса страниц ---------- */
 // Каждый раздел — свой адрес: /work, /work/orders, /work/orders/12, /workers, /cabinet, /admin ...
-const ROUTES = { work: '/work', orders: '/work/orders', workers: '/workers', chat: '/chat', cabinet: '/cabinet', tasks: '/tasks', history: '/history', admin: '/admin' };
+const ROUTES = { work: '/work', orders: '/work/orders', workers: '/workers', chat: '/chat', cabinet: '/cabinet', tasks: '/tasks', history: '/history', admin: '/admin', stock: '/stock' };
 const ROLE_VIEWS = {
   worker: ['orders', 'order', 'tasks', 'chat', 'cabinet', 'history'],
-  deputy: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet', 'admin'],
-  director: ['work', 'orders', 'order', 'workers', 'chat', 'cabinet', 'admin'],
+  deputy: ['work', 'orders', 'order', 'workers', 'stock', 'chat', 'cabinet', 'admin'],
+  director: ['work', 'orders', 'order', 'workers', 'stock', 'chat', 'cabinet', 'admin'],
 };
 function routeFromUrl() {
   if (APP_MODE) return { view: null, orderNum: null, chatId: null };
@@ -547,7 +548,7 @@ function navItems() {
     const open = allActions().filter(x => x.a.status !== 'done' && !isMine(x.a)).length;
     return [['orders', 'box', t('nav_orders'), 0], ['tasks', 'list', t('nav_tasks'), open], ['chat', 'chats', t('nav_chat'), chatUnread()], ['cabinet', 'user', t('nav_cabinet'), myActive().length], ['history', 'history', t('nav_history'), 0]];
   }
-  const items = [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0], ['chat', 'chats', t('nav_chat'), chatUnread()]];
+  const items = [['work', 'briefcase', t('nav_work'), 0], ['orders', 'box', t('nav_orders'), 0], ['workers', 'users', t('nav_workers'), 0], ['stock', 'warehouse', t('nav_stock'), S.stock ? S.stock.items.filter(isLow).length : 0], ['chat', 'chats', t('nav_chat'), chatUnread()]];
   if (seesMoney()) items.push(['admin', 'wallet', t('nav_admin'), 0]);
   return [...items, ['cabinet', 'user', t('nav_cabinet'), 0]];
 }
@@ -629,6 +630,7 @@ function pageHtml() {
   if (S.view === 'workers') return viewWorkers();
   if (S.view === 'cabinet') return viewBossCabinet();
   if (S.view === 'admin') return viewAdmin();
+  if (S.view === 'stock') return viewStock();
   if (S.view === 'work') return viewWork();
   return viewOrders();
 }
@@ -639,6 +641,7 @@ function workTiles() {
   const active = S.db.orders.filter(o => orderStatus(o) === 'progress').length;
   return [
     { view: 'orders', ic: 'box', title: t('nav_orders'), sub: `${t('stat_orders')}: ${fmtNum(S.db.orders.length)} · ${t('st_progress')}: ${fmtNum(active)}` },
+    { view: 'stock', ic: 'warehouse', title: t('nav_stock'), sub: S.stock ? `${t('sk_items')}: ${fmtNum(S.stock.items.length)} · ${t('sk_low')}: ${fmtNum(S.stock.items.filter(isLow).length)}` : t('sk_sub') },
   ];
 }
 function viewWork() {
@@ -1731,6 +1734,7 @@ async function doAct(id, op, okMsg) {
   load(true);
 }
 const ACTS = {
+  ...STOCK_ACTS,
   logout: async () => {
     try { await api('POST', '/logout'); } catch { /* всё равно выходим */ }
     auth.clear();
