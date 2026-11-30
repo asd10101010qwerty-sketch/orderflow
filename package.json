@@ -1,0 +1,16 @@
+{
+  "name": "orderflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Заказы, задачи и команда в одном месте",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "add-user": "node server.js add-user",
+    "list-users": "node server.js list-users"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

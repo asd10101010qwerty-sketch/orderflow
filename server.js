@@ -6,6 +6,13 @@
 //   node server.js add-user <логин> <пароль> <director|deputy|worker>   — добавить или сменить пароль
 //   node server.js remove-user <логин>
 //   node server.js list-users
+//
+// Настройки через переменные окружения (для хостинга):
+//   PORT                порт (по умолчанию 3500)
+//   OF_DATA             папка данных, например /data на постоянном диске хостинга
+//   OF_ADMIN_LOGIN, OF_ADMIN_PASSWORD   создать директора при первом запуске, если учётных записей нет
+//   OF_ALLOWED_ORIGINS  адреса мобильного приложения через запятую (CORS), например capacitor://localhost,https://localhost
+//   OF_TRUST_PROXY=1    сервер стоит за прокси хостинга: брать IP клиента из X-Forwarded-For
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +22,7 @@ const crypto = require('crypto');
 const PORT = Number(process.env.PORT) || 3500;
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
-const DATA = path.join(ROOT, 'data');
+const DATA = process.env.OF_DATA ? path.resolve(process.env.OF_DATA) : path.join(ROOT, 'data');
 const UPLOADS = path.join(DATA, 'uploads');
 const DB_FILE = path.join(DATA, 'db.json');
 const USERS_FILE = path.join(DATA, 'users.json');
@@ -63,6 +70,14 @@ const readJson = (file, fallback) => { try { return fs.existsSync(file) ? JSON.p
 const writeJson = (file, obj) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2)); fs.renameSync(tmp, file); };
 let users = readJson(USERS_FILE, { users: [] }).users || [];
 const saveUsers = () => writeJson(USERS_FILE, { users });
+function bootstrapAdmin() {
+  const login = (process.env.OF_ADMIN_LOGIN || '').trim().toLowerCase(), pw = process.env.OF_ADMIN_PASSWORD || '';
+  if (users.length || !login || !pw) return;
+  const salt = crypto.randomBytes(16).toString('hex');
+  users.push({ login, role: 'director', salt, hash: hashPw(pw, salt), workerId: null, createdAt: now() });
+  saveUsers();
+  console.log('  Создан директор из OF_ADMIN_LOGIN:', login);
+}
 // Логин без учёта регистра; телефон можно вводить с пробелами, скобками и кодом +998.
 function normLogin(v) {
   let s = String(v == null ? '' : v).trim().toLowerCase();
@@ -100,26 +115,53 @@ function dropExpired() {
   if (changed) saveSessions();
 }
 dropExpired();
+bootstrapAdmin();
 function newSession(user) {
   const token = crypto.randomBytes(32).toString('base64url');
-  sessions[tokenHash(token)] = { login: user.login, exp: Date.now() + SESSION_DAYS * 864e5 };
+  const mediaKey = crypto.randomBytes(24).toString('base64url');
+  sessions[tokenHash(token)] = { login: user.login, exp: Date.now() + SESSION_DAYS * 864e5, media: tokenHash(mediaKey) };
   saveSessions();
-  return token;
+  return { token, mediaKey };
 }
-function cookieToken(req) {
+function requestToken(req) {
+  const auth = /^Bearer ([A-Za-z0-9_-]+)$/.exec(req.headers.authorization || '');
+  if (auth) return auth[1];
   const m = /(?:^|;\s*)of_s=([A-Za-z0-9_-]+)/.exec(req.headers.cookie || '');
   return m ? m[1] : null;
 }
+const liveUser = (s) => { if (!s || s.exp < Date.now()) return null; const u = findUser(s.login); return u && !u.disabled ? u : null; };
 // Возвращает пользователя текущего запроса или null.
 function sessionUser(req) {
-  const tok = cookieToken(req);
-  if (!tok) return null;
-  const s = sessions[tokenHash(tok)];
-  if (!s || s.exp < Date.now()) return null;
-  const u = findUser(s.login);
-  return u && !u.disabled ? u : null;
+  const tok = requestToken(req);
+  return tok ? liveUser(sessions[tokenHash(tok)]) : null;
 }
-const sessionCookie = (token, maxAge) => `of_s=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+// Фото в мобильном приложении: /uploads/x.jpg?k=<mediaKey>
+function mediaUser(url) {
+  const k = url.searchParams.get('k');
+  if (!k) return null;
+  const h = tokenHash(k);
+  return liveUser(Object.values(sessions).find(s => s.media === h));
+}
+// Живые обновления в мобильном приложении: EventSource не шлёт заголовки,
+// поэтому приложение берёт одноразовый билет на 60 секунд.
+const tickets = new Map(); // хеш билета -> { login, exp }
+function newTicket(user) {
+  const t = crypto.randomBytes(24).toString('base64url');
+  tickets.set(tokenHash(t), { login: user.login, exp: Date.now() + 60000 });
+  return t;
+}
+function ticketUser(url) {
+  const t = url.searchParams.get('ticket');
+  if (!t) return null;
+  const h = tokenHash(t), rec = tickets.get(h);
+  tickets.delete(h);
+  return liveUser(rec);
+}
+setInterval(() => { for (const [k, v] of tickets) if (v.exp < Date.now()) tickets.delete(k); }, 60000).unref();
+const isHttps = (req) => req.socket.encrypted || (TRUST_PROXY && /^https/i.test(req.headers['x-forwarded-proto'] || ''));
+const sessionCookie = (req, token, maxAge) => `of_s=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
+const TRUST_PROXY = process.env.OF_TRUST_PROXY === '1';
+const clientIp = (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || '';
 function dropSessionsOf(login) {
   for (const [k, v] of Object.entries(sessions)) if (v.login === login) delete sessions[k];
   saveSessions();
@@ -258,7 +300,7 @@ function readBody(req, limit = 25 * 1024 * 1024) {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.json': 'application/json', '.ico': 'image/x-icon',
+  '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
 };
 function serveFile(res, base, rel) {
   const file = path.normalize(path.join(base, rel));
@@ -277,7 +319,9 @@ function serveFile(res, base, rel) {
 async function api(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // убираем "api"
   const m = req.method;
-  const ip = req.socket.remoteAddress || '';
+  const ip = clientIp(req);
+
+  if (m === 'GET' && parts[0] === 'health') return send(res, 200, { ok: true });
 
   // вход
   if (m === 'POST' && parts[0] === 'login') {
@@ -289,22 +333,26 @@ async function api(req, res, url) {
     if (!ok || u.disabled) { noteFail(ip); return send(res, 401, { error: 'bad_credentials' }); }
     fails.delete(ip);
     const w = ensureWorkerFor(u);
-    res.setHeader('Set-Cookie', sessionCookie(newSession(u), SESSION_DAYS * 86400));
+    const sess = newSession(u);
+    // сайту — cookie, недоступная скриптам; мобильному приложению — токен в ответе
+    if (body.client === 'app') return send(res, 200, { ...meInfo(u, w), token: sess.token, mediaKey: sess.mediaKey });
+    res.setHeader('Set-Cookie', sessionCookie(req, sess.token, SESSION_DAYS * 86400));
     return send(res, 200, meInfo(u, w));
   }
   if (m === 'POST' && parts[0] === 'logout') {
-    const tok = cookieToken(req);
+    const tok = requestToken(req);
     if (tok && sessions[tokenHash(tok)]) { delete sessions[tokenHash(tok)]; saveSessions(); }
-    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
     return send(res, 200, { ok: true });
   }
 
-  // всё остальное — только после входа
-  const user = sessionUser(req);
+  // всё остальное — только после входа (живые обновления приложения — по билету)
+  const user = sessionUser(req) || (m === 'GET' && parts[0] === 'events' ? ticketUser(url) : null);
   if (!user) return send(res, 401, { error: 'auth_required' });
   const boss = user.role === 'director' || user.role === 'deputy';
   const forbid = () => send(res, 403, { error: 'forbidden' });
 
+  if (m === 'POST' && parts[0] === 'events-ticket') return send(res, 200, { ticket: newTicket(user) });
   if (m === 'GET' && parts[0] === 'me') {
     return send(res, 200, meInfo(user, ensureWorkerFor(user)));
   }
@@ -447,12 +495,23 @@ async function api(req, res, url) {
   return send(res, 404, { error: 'not found' });
 }
 
+const ALLOWED_ORIGINS = (process.env.OF_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    // CORS только для явно разрешённых адресов приложения; вход там по токену, без cookie
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Max-Age', '86400');
+      if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (url.pathname.startsWith('/uploads/')) {
-      if (!sessionUser(req)) { res.writeHead(401); return res.end(); }
+      if (!sessionUser(req) && !mediaUser(url)) { res.writeHead(401); return res.end(); }
       return serveFile(res, UPLOADS, decodeURIComponent(url.pathname.slice(9)));
     }
     const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));

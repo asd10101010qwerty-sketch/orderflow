@@ -58,7 +58,7 @@ const nm = (w) => w ? (w.name || `${t('role_worker')} ${w.num || ''}`.trim()) : 
 const AVATARS = [['hammer', '#b45309'], ['wrench', '#475569'], ['ruler', '#0f766e'], ['scissors', '#be185d'], ['paintbrush', '#7c3aed'], ['sofa', '#1f5c4b'],
   ['truck', '#1d4ed8'], ['helmet', '#ca8a04'], ['star', '#c2410c'], ['heart', '#dc2626'], ['leaf', '#15803d'], ['zap', '#4338ca']];
 function avatarFace(av, fallback) {
-  if (av && av.startsWith('/uploads/')) return { cls: 'photo', style: '', html: `<img src="${esc(av)}" alt="" loading="lazy">` };
+  if (av && av.startsWith('/uploads/')) return { cls: 'photo', style: '', html: `<img src="${esc(media(av))}" alt="" loading="lazy">` };
   const pre = av && av.startsWith('p:') && AVATARS.find(a => a[0] === av.slice(2));
   if (pre) return { cls: 'pre', style: `--av:${pre[1]}`, html: icon(pre[0]) };
   return { cls: '', style: '', html: fallback };
@@ -88,21 +88,32 @@ function statusBadge(st, forAction) {
   return forAction ? badge('st-open', t('st_open')) : badge('st-new', t('st_new'));
 }
 const prioBadge = (p) => p && p !== 'normal' ? `<span class="badge pr-${p}">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>` : '';
-const gallery = (arr, group, sm) => arr && arr.length ? `<div class="gallery ${sm ? 'sm' : ''}">${arr.map(u => `<img src="${esc(u)}" loading="lazy" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${esc(group)}">`).join('')}</div>` : '';
+const gallery = (arr, group, sm) => arr && arr.length ? `<div class="gallery ${sm ? 'sm' : ''}">${arr.map(u => `<img src="${esc(media(u))}" loading="lazy" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${esc(group)}">`).join('')}</div>` : '';
 const isBoss = () => S.role === 'director' || S.role === 'deputy';
 
 /* ---------- API ---------- */
+// В мобильном приложении config.js задаёт адрес сервера; вход там по токену, а не по cookie.
+const API_BASE = ((window.OF_CONFIG && window.OF_CONFIG.apiBase) || '').replace(/\/$/, '');
+const APP_MODE = !!API_BASE;
+const auth = {
+  get token() { return APP_MODE ? localStorage.getItem('of_token') || '' : ''; },
+  get mediaKey() { return APP_MODE ? localStorage.getItem('of_media') || '' : ''; },
+  set(token, mediaKey) { localStorage.setItem('of_token', token); localStorage.setItem('of_media', mediaKey); },
+  clear() { localStorage.removeItem('of_token'); localStorage.removeItem('of_media'); },
+};
+// Адрес фото: в приложении — полный, с ключом доступа (тег <img> не умеет слать заголовки).
+const media = (u) => APP_MODE && u && u.startsWith('/uploads/') ? `${API_BASE}${u}?k=${encodeURIComponent(auth.mediaKey)}` : u;
 async function api(method, url, body) {
-  const r = await fetch('/api' + url, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (auth.token) headers.Authorization = 'Bearer ' + auth.token;
+  const r = await fetch(API_BASE + '/api' + url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && url !== '/login' && S.role) { sessionEnded(); }
   if (!r.ok) { const e = new Error(j.error || r.status); e.status = r.status; throw e; }
   return j;
 }
 function sessionEnded() {
+  auth.clear();
   S.role = null; S.workerId = null; S.view = null;
   render(false);
   toast(t('sessionEnded'), 'info');
@@ -134,11 +145,20 @@ async function load(calm = true) {
 }
 let loadTimer = null;
 function scheduleLoad() { clearTimeout(loadTimer); loadTimer = setTimeout(() => load(true), 120); }
-function connect() {
-  const es = new EventSource('/api/events');
+async function connect() {
+  let url = API_BASE + '/api/events';
+  if (APP_MODE) {
+    try { url += '?ticket=' + encodeURIComponent((await api('POST', '/events-ticket')).ticket); }
+    catch { S.online = false; updateLive(); setTimeout(connect, 5000); return; }
+  }
+  const es = new EventSource(url);
   es.onopen = () => { S.online = true; updateLive(); scheduleLoad(); };
   es.addEventListener('change', scheduleLoad);
-  es.onerror = () => { S.online = false; updateLive(); };
+  es.onerror = () => {
+    S.online = false; updateLive();
+    // билет одноразовый: при обрыве приложение берёт новый (сайт переподключается сам)
+    if (APP_MODE) { es.close(); setTimeout(connect, 3000); }
+  };
 }
 
 /* ---------- рендер ---------- */
@@ -241,7 +261,8 @@ async function submitLogin(form) {
   if (!pass.value) return showErr(t('fillBoth'), pass);
   busy(btn, true);
   try {
-    const me = await api('POST', '/login', { login: login.value, password: pass.value });
+    const me = await api('POST', '/login', { login: login.value, password: pass.value, client: APP_MODE ? 'app' : undefined });
+    if (APP_MODE) auth.set(me.token, me.mediaKey);
     Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, loginErr: '', showPw: false, view: null, loaded: false });
     render(false);
     startData();
@@ -373,7 +394,7 @@ function orderCard(o, i) {
   const late = st !== 'done' && isOverdue(o.deadline);
   const p = o.priority || 'normal';
   return `<button class="order-card anim" style="--i:${Math.min(i, 12) + 3}" data-act="open-order" data-id="${o.id}">
-    <span class="oc-media">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy">` : `<span class="oc-ph">${icon('box')}</span>`}
+    <span class="oc-media">${cover ? `<img src="${esc(media(cover))}" alt="" loading="lazy">` : `<span class="oc-ph">${icon('box')}</span>`}
       <span class="oc-tags"><span class="badge pr-${p} solid">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>${late ? `<span class="badge overdue solid">${icon('alert')}${t('overdue')}</span>` : ''}</span>
       <span class="oc-num">#${o.number}</span></span>
     <span class="oc-body">
@@ -421,9 +442,9 @@ function galleryHtml(o) {
   const i = Math.min(Math.max(S.gi || 0, 0), ph.length - 1);
   const many = ph.length > 1;
   return `<div class="pg ${many ? '' : 'single'}">
-    ${many ? `<div class="pg-thumbs">${ph.map((u, k) => `<button class="pg-thumb ${k === i ? 'on' : ''}" data-act="gal-pick" data-k="${k}" aria-label="${t('photos')} ${k + 1}"><img src="${esc(u)}" alt="" loading="lazy" data-group="${g}" data-src="${esc(u)}"></button>`).join('')}</div>` : ''}
+    ${many ? `<div class="pg-thumbs">${ph.map((u, k) => `<button class="pg-thumb ${k === i ? 'on' : ''}" data-act="gal-pick" data-k="${k}" aria-label="${t('photos')} ${k + 1}"><img src="${esc(media(u))}" alt="" loading="lazy" data-group="${g}" data-src="${esc(u)}"></button>`).join('')}</div>` : ''}
     <div class="pg-main">
-      <img id="pg-img" src="${esc(ph[i])}" alt="${esc(o.title)}" data-act="lightbox" data-src="${esc(ph[i])}" data-group="${g}">
+      <img id="pg-img" src="${esc(media(ph[i]))}" alt="${esc(o.title)}" data-act="lightbox" data-src="${esc(ph[i])}" data-group="${g}">
       ${many ? `<button class="pg-nav prev" data-act="gal" data-d="-1" aria-label="${t('prevPhoto')}">${icon('back')}</button>
         <button class="pg-nav next" data-act="gal" data-d="1" aria-label="${t('nextPhoto')}">${icon('chevronRight')}</button>
         <span class="pg-count" id="pg-count">${i + 1} / ${ph.length}</span>` : ''}
@@ -438,7 +459,7 @@ function setGal(k) {
   S.gi = (k + ph.length) % ph.length;
   const img = $('#pg-img');
   if (!img) return;
-  img.src = ph[S.gi]; img.dataset.src = ph[S.gi];
+  img.src = media(ph[S.gi]); img.dataset.src = ph[S.gi];
   $$('.pg-thumb').forEach((b, j) => b.classList.toggle('on', j === S.gi));
   const c = $('#pg-count'); if (c) c.textContent = `${S.gi + 1} / ${ph.length}`;
 }
@@ -702,7 +723,7 @@ const seenPhotos = new Set();
 function uploaderHtml(key, arr) {
   return `<div class="uploader" data-up="${key}">${arr.map((u, i) => {
     const fresh = seenPhotos.has(u) ? '' : 'fresh'; seenPhotos.add(u);
-    return `<div class="up-item ${fresh}"><img src="${esc(u)}" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${key}"><button type="button" class="rm" data-up-rm="${i}">${icon('x')}</button></div>`;
+    return `<div class="up-item ${fresh}"><img src="${esc(media(u))}" alt="" data-act="lightbox" data-src="${esc(u)}" data-group="${key}"><button type="button" class="rm" data-up-rm="${i}">${icon('x')}</button></div>`;
   }).join('')}<label class="up-add">${icon('camera')}<span>${t('addPhoto')}</span><input type="file" accept="image/*" multiple></label></div>`;
 }
 function compress(file) {
@@ -757,7 +778,7 @@ function openLightbox(src, group) {
   const lb = document.createElement('div');
   lb.className = 'lightbox';
   const draw = () => {
-    lb.innerHTML = `<img src="${esc(list[idx])}" alt="">
+    lb.innerHTML = `<img src="${esc(media(list[idx]))}" alt="">
       ${list.length > 1 ? `<button class="icon-btn lb-prev" data-lb="-1">${icon('back')}</button><button class="icon-btn lb-next" data-lb="1">${icon('back')}</button><div class="lb-count">${idx + 1} / ${list.length}</div>` : ''}
       <button class="icon-btn lb-close" data-lb="x">${icon('x')}</button>`;
   };
@@ -996,7 +1017,7 @@ function openProfile() {
   const choice = (val, inner, label) => `<button type="button" class="av-opt ${p.avatar === val ? 'on' : ''}" data-av="${val}" aria-pressed="${p.avatar === val}" aria-label="${label}" title="${label}">${inner}</button>`;
   const choices = () => choice('', `<span class="avatar">${p.name ? esc(initials(p.name)) : 'Aa'}</span>`, t('avInitials'))
     + AVATARS.map(([k, c]) => choice('p:' + k, `<span class="avatar pre" style="--av:${c}">${icon(k)}</span>`, t('avatarLabel') + ' ' + k)).join('')
-    + (p.avatar.startsWith('/uploads/') ? choice(p.avatar, `<span class="avatar photo"><img src="${esc(p.avatar)}" alt=""></span>`, t('avPhoto')) : '')
+    + (p.avatar.startsWith('/uploads/') ? choice(p.avatar, `<span class="avatar photo"><img src="${esc(media(p.avatar))}" alt=""></span>`, t('avPhoto')) : '')
     + `<label class="av-opt av-upload" title="${t('avPhoto')}">${icon('camera')}<span>${t('avPhoto')}</span><input type="file" accept="image/*" id="pf-file"></label>`;
   const m = openModal({
     ic: 'user', title: t('editProfile'),
@@ -1126,6 +1147,7 @@ async function doAct(id, op, okMsg) {
 const ACTS = {
   logout: async () => {
     try { await api('POST', '/logout'); } catch { /* всё равно выходим */ }
+    auth.clear();
     location.reload(); // сбрасывает данные и живое подключение прошлого пользователя
   },
   'toggle-pw': () => {
