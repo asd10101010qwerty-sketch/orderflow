@@ -123,7 +123,7 @@ function sessionEnded() {
 async function checkAuth() {
   try {
     const me = await api('GET', '/me');
-    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile });
+    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, rt: me.rt });
   } catch { /* 401 — нужен вход; сервер недоступен — тоже показываем вход */ }
   S.authChecked = true;
   render(false);
@@ -147,23 +147,81 @@ async function load(calm = true) {
 }
 let loadTimer = null;
 function scheduleLoad() { clearTimeout(loadTimer); loadTimer = setTimeout(() => load(true), 120); }
-async function connect() {
+// Живые обновления: Pusher (на хостинге), поток событий (на своём компьютере) или опрос раз в несколько секунд.
+const onChange = () => scheduleLoad();
+function rtEvent(name, data) {
+  if (name === 'change') onChange();
+  else if (name === 'chat') { try { chatEvent(data); } catch (err) { console.error(err); } }
+  else if (name === 'presence') { try { presenceEvent(data); } catch {} }
+}
+function rtUp() { if (!S.online) { S.online = true; updateLive(); } scheduleLoad(); loadChats(); }
+function rtDown() { if (S.online) { S.online = false; updateLive(); } }
+function connect() {
+  const rt = S.rt || { mode: 'sse' };
+  if (rt.mode === 'pusher') return connectPusher(rt);
+  if (rt.mode === 'poll') return connectPoll();
+  return connectSse();
+}
+async function connectSse() {
   let url = API_BASE + '/api/events';
   if (APP_MODE) {
     try { url += '?ticket=' + encodeURIComponent((await api('POST', '/events-ticket')).ticket); }
-    catch { S.online = false; updateLive(); setTimeout(connect, 5000); return; }
+    catch { rtDown(); setTimeout(connectSse, 5000); return; }
   }
   const es = new EventSource(url);
-  es.onopen = () => { S.online = true; updateLive(); scheduleLoad(); loadChats(); };
-  es.addEventListener('change', scheduleLoad);
-  es.addEventListener('chat', (e) => { try { chatEvent(JSON.parse(e.data)); } catch (err) { console.error(err); } });
-  es.addEventListener('presence', (e) => { try { presenceEvent(JSON.parse(e.data)); } catch {} });
+  es.onopen = rtUp;
+  for (const ev of ['change', 'chat', 'presence']) es.addEventListener(ev, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch {} rtEvent(ev, d); });
   es.onerror = () => {
-    S.online = false; updateLive();
+    rtDown();
     // билет одноразовый: при обрыве приложение берёт новый (сайт переподключается сам)
-    if (APP_MODE) { es.close(); setTimeout(connect, 3000); }
+    if (APP_MODE) { es.close(); setTimeout(connectSse, 3000); }
   };
 }
+// Pusher: свой канал с секретным именем у каждой учётной записи; протокол — обычный WebSocket, без библиотек.
+function connectPusher(rt, wait = 1000) {
+  let ws;
+  try { ws = new WebSocket(`wss://ws-${rt.cluster}.pusher.com/app/${rt.key}?protocol=7&client=orderflow&version=1.0`); }
+  catch { setTimeout(() => connectPusher(rt, Math.min(wait * 2, 30000)), wait); return; }
+  let alive = null;
+  const beat = () => { clearTimeout(alive); alive = setTimeout(() => ws.close(), 150000); };
+  ws.onmessage = (m) => {
+    beat();
+    let msg; try { msg = JSON.parse(m.data); } catch { return; }
+    const data = typeof msg.data === 'string' ? (() => { try { return JSON.parse(msg.data); } catch { return {}; } })() : (msg.data || {});
+    if (msg.event === 'pusher:connection_established') { ws.send(JSON.stringify({ event: 'pusher:subscribe', data: { channel: rt.channel } })); wait = 1000; }
+    else if (msg.event === 'pusher_internal:subscription_succeeded') rtUp();
+    else if (msg.event === 'pusher:ping') ws.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
+    else if (msg.event === 'pusher:error') console.error('Pusher', data);
+    else if (msg.channel === rt.channel) rtEvent(msg.event, data);
+  };
+  ws.onclose = () => { clearTimeout(alive); rtDown(); setTimeout(() => connectPusher(rt, Math.min(wait * 2, 30000)), wait); };
+  ws.onerror = () => { try { ws.close(); } catch {} };
+  startPing();
+}
+// Без Pusher на хостинге: опрос, пока страница открыта на экране.
+function connectPoll() {
+  const tick = async () => {
+    if (document.visibilityState === 'visible') {
+      try { await load(true); await loadChats(); if (!S.online) { S.online = true; updateLive(); } }
+      catch { rtDown(); }
+    }
+    setTimeout(tick, 6000);
+  };
+  tick();
+  startPing();
+}
+// «в сети» без постоянного подключения — отметка раз в минуту, пока страница открыта
+let pingStarted = false;
+function startPing() {
+  if (pingStarted) return;
+  pingStarted = true;
+  const ping = () => { if (S.role && document.visibilityState === 'visible') api('POST', '/ping').catch(() => {}); };
+  ping();
+  setInterval(ping, 60000);
+  document.addEventListener('visibilitychange', ping);
+}
+// страховка: раз в минуту сверить данные, даже если событие потерялось
+setInterval(() => { if (S.role && document.visibilityState === 'visible') { scheduleLoad(); loadChats(); } }, 60000);
 
 /* ---------- рендер ---------- */
 function render(calm = false) {
@@ -347,7 +405,7 @@ async function submitLogin(form) {
   try {
     const me = await api('POST', '/login', { login: login.value, password: pass.value, client: APP_MODE ? 'app' : undefined });
     if (APP_MODE) auth.set(me.token, me.mediaKey);
-    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, loginErr: '', showPw: false, ...routeFromUrl(), loaded: false });
+    Object.assign(S, { role: me.role, workerId: me.workerId, login: me.login, profile: me.profile, rt: me.rt, loginErr: '', showPw: false, ...routeFromUrl(), loaded: false });
     render(false);
     startData();
   } catch (err) {

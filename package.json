@@ -1,16 +1,27 @@
 {
   "name": "orderflow",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Заказы, задачи и команда в одном месте",
-  "main": "server.js",
+  "description": "Заказы, задачи, команда и чат в одном месте",
+  "type": "module",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js",
-    "add-user": "node server.js add-user",
-    "list-users": "node server.js list-users"
+    "dev": "next dev -p 3500",
+    "build": "next build",
+    "start": "next start -p 3500",
+    "add-user": "node --env-file-if-exists=.env.local scripts/users.mjs add-user",
+    "remove-user": "node --env-file-if-exists=.env.local scripts/users.mjs remove-user",
+    "list-users": "node --env-file-if-exists=.env.local scripts/users.mjs list-users",
+    "import-data": "node --env-file-if-exists=.env.local scripts/import.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@vercel/blob": "^2.9.0",
+    "next": "^16.4.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.9"
   }
 }

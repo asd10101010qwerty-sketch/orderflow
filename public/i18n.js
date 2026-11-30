@@ -33,6 +33,10 @@ const I18N = {
     hello: 'Здравствуйте', cabinetSub: 'Ваши текущие действия', myActive: 'Мои действия в работе',
     noMine: 'У вас нет действий в работе', noMineSub: 'Перейдите в «Задания» и возьмите действие', goTasks: 'К заданиям',
     st_myActive: 'В работе', st_today: 'Сегодня', st_total: 'Всего выполнено',
+
+    newOrderMsg: 'Новый заказ', orderGone: 'заказ удалён', pollTitle: 'Опрос: кто берёт шаги?', pollHintWorker: 'Нажмите на шаг, чтобы взять его. Ещё раз — отказаться.', pollHintBoss: 'Работники выбирают шаги прямо здесь',
+    pollTaken: 'Взято шагов', pollDone: 'готово', stepDone: 'Готово', openOrder: 'Открыть заказ',
+    role: 'Должность', aboutMe: 'О себе', itsYou: 'это вы', writeMsg: 'Написать',
     nav_chat: 'Чат', generalChat: 'Общий чат', generalChatSub: 'Вся команда мастерской', noMessagesYet: 'Сообщений пока нет', sayHello: 'Напишите первое сообщение',
     you: 'Вы', deletedUser: 'Удалённый аккаунт', typing: 'печатает…', photo: 'Фото', peopleSec: 'Люди',
     online: 'в сети', seenLongAgo: 'был(а) давно', seenAt: 'был(а) в', seenYesterday: 'был(а) вчера в', seenOn: 'был(а)', yesterday: 'Вчера',
@@ -98,6 +102,10 @@ const I18N = {
     hello: 'Salom', cabinetSub: 'Sizning joriy amallaringiz', myActive: 'Jarayondagi amallarim',
     noMine: "Sizda jarayondagi amallar yo'q", noMineSub: "«Vazifalar» bo'limiga o'ting va amal oling", goTasks: 'Vazifalarga',
     st_myActive: 'Jarayonda', st_today: 'Bugun', st_total: 'Jami bajarildi',
+
+    newOrderMsg: 'Yangi buyurtma', orderGone: "buyurtma o'chirilgan", pollTitle: "So'rovnoma: qadamlarni kim oladi?", pollHintWorker: 'Qadamni olish uchun ustiga bosing. Yana bosing — voz kechish.', pollHintBoss: 'Ishchilar qadamlarni shu yerda tanlaydi',
+    pollTaken: 'Olingan qadamlar', pollDone: 'tayyor', stepDone: 'Tayyor', openOrder: 'Buyurtmani ochish',
+    role: 'Lavozim', aboutMe: "O'zi haqida", itsYou: 'bu siz', writeMsg: 'Yozish',
     nav_chat: 'Chat', generalChat: 'Umumiy chat', generalChatSub: 'Ustaxonaning butun jamoasi', noMessagesYet: "Hozircha xabarlar yo'q", sayHello: 'Birinchi xabarni yozing',
     you: 'Siz', deletedUser: "O'chirilgan akkaunt", typing: 'yozmoqda…', photo: 'Rasm', peopleSec: 'Odamlar',
     online: 'tarmoqda', seenLongAgo: 'ancha oldin kirgan', seenAt: 'soat', seenYesterday: 'kecha soat', seenOn: 'kirgan', yesterday: 'Kecha',
@@ -163,6 +171,10 @@ const I18N = {
     hello: 'Hello', cabinetSub: 'Your current actions', myActive: 'My actions in progress',
     noMine: 'You have no actions in progress', noMineSub: 'Go to Tasks and take an action', goTasks: 'Go to tasks',
     st_myActive: 'In progress', st_today: 'Today', st_total: 'Total done',
+
+    newOrderMsg: 'New order', orderGone: 'order deleted', pollTitle: 'Poll: who takes the steps?', pollHintWorker: 'Tap a step to take it. Tap again to drop it.', pollHintBoss: 'Workers pick steps right here',
+    pollTaken: 'Steps taken', pollDone: 'done', stepDone: 'Done', openOrder: 'Open order',
+    role: 'Position', aboutMe: 'About', itsYou: 'this is you', writeMsg: 'Message',
     nav_chat: 'Chat', generalChat: 'General chat', generalChatSub: 'The whole workshop team', noMessagesYet: 'No messages yet', sayHello: 'Write the first message',
     you: 'You', deletedUser: 'Deleted account', typing: 'is typing…', photo: 'Photo', peopleSec: 'People',
     online: 'online', seenLongAgo: 'last seen a long time ago', seenAt: 'last seen at', seenYesterday: 'last seen yesterday at', seenOn: 'last seen', yesterday: 'Yesterday',

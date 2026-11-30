@@ -34,6 +34,20 @@ async function ensureMsgs(id) {
   chatPaint();
   chatMarkRead();
 }
+// новые и изменённые сообщения последней страницы
+async function refreshChat(id) {
+  if (CH.msgs[id]) {
+    try {
+      const d = await api('GET', `/chat/${id}/messages`);
+      const byId = new Map(CH.msgs[id].map(m => [m.id, m]));
+      for (const m of d.messages) byId.set(m.id, m);
+      CH.msgs[id] = [...byId.values()].sort((a, b) => a.seq - b.seq);
+      CH.reads[id] = d.reads;
+    } catch { /* повторим при следующем событии */ }
+  }
+  await loadChats();
+  if (S.view === 'chat' && S.chatId === id) chatMarkRead();
+}
 async function loadOlder(id) {
   if (!CH.more[id] || CH.loadingOld[id]) return;
   const list = CH.msgs[id] || [];
@@ -117,7 +131,7 @@ function previewHtml(c) {
   const m = c.last;
   if (!m) return `<span class="muted">${c.type === 'general' ? t('generalChatSub') : t('noMessagesYet')}</span>`;
   const who = m.from === CH.me ? `<b>${t('you')}:</b> ` : c.type !== 'direct' ? `<b>${esc(nameOf(m.from))}:</b> ` : '';
-  const body = m.text ? esc(m.text.replace(/\s+/g, ' ').slice(0, 120)) : `${icon('image')}${t('photo')}`;
+  const body = m.kind === 'order' ? `${icon('box')}${esc(t('newOrderMsg') + ': ' + m.text)}` : m.text ? esc(m.text.replace(/\s+/g, ' ').slice(0, 120)) : `${icon('image')}${t('photo')}`;
   return who + body;
 }
 function chatItem(c) {
@@ -135,11 +149,11 @@ function chatItem(c) {
 function chatListHtml() {
   if (!CH.loaded) return `<div class="tg-empty"><div class="spinner"></div></div>`;
   const q = CH.q.trim().toLowerCase();
-  const chats = sortedChats().filter(c => !q || chatTitle(c).toLowerCase().includes(q));
+  const chats = sortedChats().filter(c => !(c.type === 'direct' && !c.last) && (!q || chatTitle(c).toLowerCase().includes(q)));
   let html = chats.map(chatItem).join('');
   if (q) {
     // люди, с которыми ещё нет переписки, — как глобальный поиск
-    const withChat = new Set(CH.chats.filter(c => c.type === 'direct').map(c => (otherOf(c) || {}).id));
+    const withChat = new Set(CH.chats.filter(c => c.type === 'direct' && c.last).map(c => (otherOf(c) || {}).id));
     const ppl = Object.values(CH.people).filter(p => p.id !== CH.me && !withChat.has(p.id) && personName(p).toLowerCase().includes(q));
     if (ppl.length) html += `<div class="tg-sec">${t('peopleSec')}</div>` + ppl.map(p => `<button class="tg-item" data-act="chat-direct" data-id="${esc(p.id)}">
       <span class="tg-av">${personAvatar(p, 'tg-av-lg')}${p.online ? '<i class="tg-on"></i>' : ''}</span>
@@ -157,7 +171,7 @@ function headStatus(c) {
 function chatHeadHtml(c) {
   const manage = c.type === 'group';
   return `<button class="icon-btn tg-back" data-act="chat-back" aria-label="${t('back')}">${icon('back')}</button>
-    <button class="tg-head-who" ${manage || c.type === 'general' ? `data-act="chat-info"` : c.type === 'direct' ? `data-act="chat-info"` : ''}>
+    <button class="tg-head-who" ${c.type === 'direct' ? `data-act="person" data-id="${esc((otherOf(c) || {}).id || '')}"` : `data-act="chat-info"`}>
       ${chatAvatar(c, 'tg-av-md')}
       <span><b>${esc(chatTitle(c))}</b><small>${headStatus(c)}</small></span>
     </button>
@@ -167,7 +181,7 @@ function replyQuote(c, id) {
   const r = (CH.msgs[c.id] || []).find(x => x.id === id);
   if (!r) return '';
   if (r.deleted) return `<span class="tg-quote del">${t('msgDeleted')}</span>`;
-  return `<button class="tg-quote" data-act="chat-jump" data-id="${r.id}" style="--h:${hue(r.from)}"><b>${esc(nameOf(r.from))}</b><span>${r.text ? esc(r.text.slice(0, 90)) : t('photo')}</span></button>`;
+  return `<button class="tg-quote" data-act="chat-jump" data-id="${r.id}" style="--h:${hue(r.from)}"><b>${esc(nameOf(r.from))}</b><span>${esc(msgSummary(r).slice(0, 90))}</span></button>`;
 }
 function msgsHtml(c) {
   const list = (CH.msgs[c.id] || []).filter(m => !m.deleted);
@@ -184,14 +198,16 @@ function msgsHtml(c) {
     const first = !near(prev, m), last = !near(m, next);
     const mine = m.from === CH.me;
     const read = mine && c.othersRead >= m.seq;
-    const only = !m.text && m.photos.length;
+    const isOrder = m.kind === 'order';
+    const only = !isOrder && !m.text && m.photos.length;
     out += `<div class="tg-row ${mine ? 'mine' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''}" data-mid="${m.id}">
-      ${group && !mine ? `<span class="tg-row-av">${last ? personAvatar(CH.people[m.from], 'tg-av-sm') : ''}</span>` : ''}
-      <div class="tg-bubble ${only ? 'only-photo' : ''}" data-act="chat-menu" data-id="${m.id}">
-        ${group && !mine && first ? `<b class="tg-from" style="--h:${hue(m.from)}">${esc(nameOf(m.from))}</b>` : ''}
+      ${group && !mine ? `<span class="tg-row-av">${last ? `<button class="tg-av-btn" data-act="person" data-id="${esc(m.from)}" aria-label="${esc(nameOf(m.from))}">${personAvatar(CH.people[m.from], 'tg-av-sm')}</button>` : ''}</span>` : ''}
+      <div class="tg-bubble ${only ? 'only-photo' : ''} ${isOrder ? 'order' : ''}" data-act="chat-menu" data-id="${m.id}">
+        ${group && !mine && first ? `<button class="tg-from" style="--h:${hue(m.from)}" data-act="person" data-id="${esc(m.from)}">${esc(nameOf(m.from))}</button>` : ''}
+        ${isOrder ? orderCardHtml(m) : ''}
         ${m.replyTo ? replyQuote(c, m.replyTo) : ''}
         ${m.photos.length ? `<div class="tg-photos n${Math.min(m.photos.length, 4)}">${m.photos.map(u => `<img src="${esc(media(u))}" alt="" loading="lazy" data-act="lightbox" data-src="${esc(u)}" data-group="chat-${m.id}">`).join('')}</div>` : ''}
-        ${m.text ? `<div class="tg-text">${richText(m.text)}<span class="tg-spacer"></span></div>` : ''}
+        ${m.text && !isOrder ? `<div class="tg-text">${richText(m.text)}<span class="tg-spacer"></span></div>` : ''}
         <span class="tg-meta">${m.editedAt ? `<i>${t('edited')}</i>` : ''}${hhmm(m.createdAt)}${mine ? `<span class="tg-ticks ${read ? 'read' : ''}">${icon(read ? 'checks' : 'check')}</span>` : ''}</span>
       </div>
     </div>`;
@@ -301,6 +317,75 @@ function autoGrow() {
   ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
 }
 
+
+/* ---------- карточка нового заказа с опросом по шагам ---------- */
+const msgSummary = (m) => m.kind === 'order' ? `${t('newOrderMsg')}: ${m.text}` : (m.text || t('photo'));
+function orderCardHtml(m) {
+  const o = S.db.orders.find(x => x.id === m.orderId);
+  if (!o) return `<div class="tg-ocard gone">${icon('box')}<span><b>${t('newOrderMsg')}</b>${esc(m.text)} · ${t('orderGone')}</span></div>`;
+  const acts = o.actions || [];
+  const worker = S.role === 'worker';
+  const cover = (o.photos || [])[0];
+  const p = o.priority || 'normal';
+  const maxN = Math.max(1, ...acts.map(a => Math.max(a.workersNeeded || 0, a.assignees.length)));
+  const taken = acts.filter(a => a.assignees.length || a.status === 'done').length;
+  const done = acts.filter(a => a.status === 'done').length;
+  const opts = acts.map((a, i) => {
+    const mineA = a.assignees.some(x => x.workerId === S.workerId);
+    const isDone = a.status === 'done';
+    const need = a.workersNeeded || 0;
+    const n = a.assignees.length;
+    const pct = isDone ? 100 : Math.round(n / (need || maxN) * 100);
+    const ppl = a.assignees.map(x => W(x.workerId)).filter(Boolean);
+    const can = worker && !isDone;
+    return `<button class="tg-opt ${mineA ? 'mine' : ''} ${isDone ? 'done' : ''}" ${can ? `data-act="poll" data-id="${a.id}" data-mine="${mineA ? 1 : 0}"` : 'disabled'} aria-pressed="${mineA}">
+      <span class="tg-opt-ck">${isDone || mineA ? icon('check') : ''}</span>
+      <span class="tg-opt-body">
+        <span class="tg-opt-top"><span class="tg-opt-t">${i + 1}. ${esc(a.title)}</span><span class="tg-opt-n">${isDone ? t('stepDone') : need ? `${n}/${need}` : n ? n : ''}</span></span>
+        <span class="tg-opt-bar"><i style="width:${Math.min(100, pct)}%"></i></span>
+        ${ppl.length ? `<span class="tg-opt-ppl">${avatarStack(ppl, 4)}<small>${esc(ppl.map(nm).join(', '))}</small></span>` : ''}
+      </span>
+    </button>`;
+  }).join('');
+  return `<div class="tg-ocard">
+    ${cover ? `<img class="tg-ocard-img" src="${esc(media(cover))}" alt="" loading="lazy" data-act="lightbox" data-src="${esc(cover)}" data-group="oc-${m.id}">` : ''}
+    <div class="tg-ocard-head"><span class="tg-ocard-k">${icon('box')}${t('newOrderMsg')} #${o.number}</span>${p !== 'normal' ? `<span class="badge pr-${p} solid">${icon(p === 'urgent' ? 'zap' : 'flag')}${t('p_' + p)}</span>` : ''}</div>
+    <button class="tg-ocard-title" data-act="open-order" data-id="${o.id}">${esc(o.title)}</button>
+    <div class="tg-ocard-meta">${o.client ? `<span>${icon('user')}${esc(o.client)}</span>` : ''}${o.deadline ? `<span class="${orderStatus(o) !== 'done' && isOverdue(o.deadline) ? 'danger' : ''}">${icon('calendar')}${fmtD(o.deadline)}</span>` : ''}</div>
+    ${acts.length ? `<div class="tg-poll">
+      <div class="tg-poll-q"><b>${t('pollTitle')}</b><small>${worker ? t('pollHintWorker') : t('pollHintBoss')}</small></div>
+      ${opts}
+      <div class="tg-poll-foot">${t('pollTaken')}: ${taken}/${acts.length} · ${t('pollDone')}: ${done}</div>
+    </div>` : `<p class="muted tg-ocard-none">${t('noActions')}</p>`}
+    <button class="tg-ocard-open" data-act="open-order" data-id="${o.id}">${t('openOrder')}${icon('chevronRight')}</button>
+  </div>`;
+}
+
+/* ---------- профиль человека ---------- */
+const fmtPhone = (s) => /^\d{9}$/.test(s) ? `+998 ${s.slice(0, 2)} ${s.slice(2, 5)} ${s.slice(5, 7)} ${s.slice(7)}` : '';
+function openPerson(login) {
+  const p = CH.people[login];
+  if (!p) return;
+  const w = p.workerId ? W(p.workerId) : null;
+  const rows = [
+    ['briefcase', t('role'), p.role === 'worker' ? (p.about || t('role_worker')) : t('role_' + p.role)],
+    ['note', t('aboutMe'), p.role === 'worker' ? (w && w.about) || '' : p.about],
+    ['phone', t('phone'), fmtPhone(p.id)],
+  ].filter(r => r[2]);
+  const m = openModal({
+    title: null,
+    body: `<div class="tg-person">
+      <span class="tg-av">${personAvatar(p, 'xl')}${p.online ? '<i class="tg-on"></i>' : ''}</span>
+      <h3>${esc(personName(p))}</h3>
+      <p class="${p.online ? 'tg-online' : 'muted'}">${p.id === CH.me ? t('itsYou') : lastSeenText(p)}</p>
+    </div>
+    ${rows.length ? `<div class="tg-person-rows">${rows.map(([ic, l, v]) => `<div>${icon(ic)}<span><b>${esc(v)}</b><small>${l}</small></span></div>`).join('')}</div>` : ''}`,
+    foot: `<button class="btn" data-close>${t('close')}</button>${p.id !== CH.me ? `<button class="btn btn-primary" data-write>${icon('chats')}${t('writeMsg')}</button>` : ''}`,
+  });
+  const b = $('[data-write]', m.el);
+  if (b) b.onclick = () => { m.close(); startDirect(login); };
+}
+
 /* ---------- живые события ---------- */
 function chatEvent(d) {
   if (d.type === 'chats') return loadChats();
@@ -308,6 +393,7 @@ function chatEvent(d) {
   if (!c) return loadChats(); // новый чат, о котором мы ещё не знали
   const list = CH.msgs[c.id];
   const viewing = S.view === 'chat' && S.chatId === c.id && document.visibilityState === 'visible';
+  if (['msg', 'edit', 'del'].includes(d.type) && !d.message) return refreshChat(c.id);
   if (d.type === 'msg') {
     const m = d.message;
     if (list && !list.some(x => x.id === m.id)) list.push(m);
@@ -316,7 +402,7 @@ function chatEvent(d) {
     if (m.from === CH.me) { c.myRead = m.seq; }
     else if (!viewing) {
       c.unread = (c.unread || 0) + 1;
-      if (!(S.view === 'chat' && S.chatId === c.id)) toast(`${nameOf(m.from)}: ${m.text ? m.text.slice(0, 80) : t('photo')}`, 'info');
+      if (!(S.view === 'chat' && S.chatId === c.id)) toast(`${nameOf(m.from)}: ${msgSummary(m).slice(0, 80)}`, 'info');
     } else if (!CH.stick) CH.newBelow++;
   }
   if (d.type === 'edit' || d.type === 'del') {
@@ -426,8 +512,8 @@ function openMsgMenu(id, x, y) {
   const mine = m.from === CH.me;
   const items = [
     ['reply', 'reply', t('reply')],
-    m.text ? ['copy', 'copy', t('copy')] : null,
-    mine && m.text ? ['edit', 'edit', t('edit')] : null,
+    m.text && m.kind !== 'order' ? ['copy', 'copy', t('copy')] : null,
+    mine && m.text && m.kind !== 'order' ? ['edit', 'edit', t('edit')] : null,
     mine || S.role === 'director' ? ['del', 'trash', t('delete')] : null,
   ].filter(Boolean);
   const el = document.createElement('div');
@@ -542,10 +628,10 @@ function openChatInfo() {
   const m = openModal({
     title: null,
     body: `<div class="tg-info">${chatAvatar(c, 'xl')}<h3>${esc(chatTitle(c))}</h3><p class="muted">${p ? esc(p.about || t('role_' + p.role)) : `${c.members.length} ${t('membersShort')}`}</p></div>
-      ${p ? '' : `<div class="tg-people">${ppl.map(x => `<button class="tg-p-row" data-with="${esc(x.id)}" ${x.id === CH.me ? 'disabled' : ''}>${personRow(x)}</button>`).join('')}</div>`}`,
+      ${p ? '' : `<div class="tg-people">${ppl.map(x => `<button class="tg-p-row" data-person="${esc(x.id)}">${personRow(x)}</button>`).join('')}</div>`}`,
     foot: `${c.type === 'group' ? `<button class="btn btn-danger" data-leave style="margin-right:auto">${icon('door')}${t('leaveGroup')}</button>` : ''}<button class="btn" data-close>${t('close')}</button>`,
   });
-  m.el.addEventListener('click', e => { const b = e.target.closest('[data-with]'); if (b && !b.disabled) { m.close(); startDirect(b.dataset.with); } });
+  m.el.addEventListener('click', e => { const b = e.target.closest('[data-person]'); if (b) { m.close(); openPerson(b.dataset.person); } });
   const lv = $('[data-leave]', m.el);
   if (lv) lv.onclick = async () => {
     if (!await confirmBox({ title: t('leaveGroupQ'), text: '', ok: t('leaveGroup'), ic: 'door' })) return;
@@ -558,6 +644,13 @@ function openChatInfo() {
 const CHAT_ACTS = {
   'chat-open': (el) => { CH.reply = null; CH.edit = null; CH.stick = true; CH.newBelow = 0; go('chat', { chatId: el.dataset.id }); ensureMsgs(el.dataset.id); },
   'chat-direct': (el) => startDirect(el.dataset.id),
+  person: (el, e) => { e.stopPropagation(); openPerson(el.dataset.id); },
+  poll: (el, e) => {
+    e.stopPropagation();
+    if (S.role !== 'worker') return;
+    busy(el, true);
+    doAct(el.dataset.id, el.dataset.mine === '1' ? 'leave' : 'join', el.dataset.mine === '1' ? t('leftOk') : t('joinedOk'));
+  },
   'chat-back': () => go('chat', { chatId: null }),
   'chat-new': () => openNewChat(),
   'chat-info': () => openChatInfo(),
@@ -592,7 +685,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); chatSend(); }
   // стрелка вверх в пустом поле — изменить последнее своё сообщение
   if (e.key === 'ArrowUp' && !e.target.value && !CH.edit) {
-    const own = (CH.msgs[S.chatId] || []).filter(m => m.from === CH.me && !m.deleted && m.text).pop();
+    const own = (CH.msgs[S.chatId] || []).filter(m => m.from === CH.me && !m.deleted && m.text && m.kind !== 'order').pop();
     if (own) { e.preventDefault(); CH.edit = own.id; CH.reply = null; paintCompose(); e.target.value = own.text; autoGrow(); }
   }
 }, true);

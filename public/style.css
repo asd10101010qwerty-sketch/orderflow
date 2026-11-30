@@ -1051,3 +1051,70 @@ body:has(.page-chat) #toasts { bottom: 84px; }
   .tg-bubble { max-width: 84%; }
   .tg-down { right: 12px; }
 }
+
+/* чат: кликабельные имена и аватары */
+button.tg-from { text-align: left; padding: 0; border-radius: 3px; }
+button.tg-from:hover { text-decoration: underline; }
+.tg-av-btn { display: inline-flex; border-radius: 50%; }
+.tg-av-btn:focus-visible, button.tg-from:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* карточка нового заказа и опрос по шагам */
+.tg-bubble.order { width: min(100%, 440px); max-width: min(92%, 440px); padding: 0 0 8px; overflow: hidden; }
+.tg-bubble.order .tg-from { padding: 8px 12px 0; }
+.tg-bubble.order .tg-meta { position: static; display: flex; justify-content: flex-end; padding: 0 10px; }
+.tg-ocard { display: flex; flex-direction: column; gap: 8px; }
+.tg-ocard-img { width: 100%; height: 150px; object-fit: cover; display: block; cursor: zoom-in; background: var(--surface-3); }
+.tg-ocard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 0; }
+.tg-ocard-img + .tg-ocard-head { padding-top: 2px; }
+.tg-ocard-k { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .03em; }
+.tg-ocard-k .ic { width: 15px; height: 15px; }
+.tg-ocard-title { padding: 0 12px; text-align: left; font-size: 17px; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; }
+.tg-ocard-title:hover { color: var(--accent); }
+.tg-ocard-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 12px; font-size: 13px; color: var(--muted); }
+.tg-ocard-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.tg-ocard-meta .ic { width: 14px; height: 14px; }
+.tg-ocard-meta .danger { color: var(--danger); }
+.tg-ocard-none { padding: 0 12px; font-size: 13px; }
+.tg-ocard.gone { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px 2px; color: var(--muted); }
+.tg-ocard.gone span { display: flex; flex-direction: column; }
+.tg-ocard.gone b { color: var(--text); }
+.tg-poll { display: flex; flex-direction: column; gap: 2px; margin: 2px 8px 0; padding: 8px 4px 4px; border-top: 1px solid var(--border); }
+.tg-poll-q { display: flex; flex-direction: column; padding: 0 6px 6px; }
+.tg-poll-q b { font-size: 14px; font-weight: 600; }
+.tg-poll-q small { font-size: 12.5px; color: var(--muted); }
+.tg-opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 7px 6px; border-radius: 8px; text-align: left; transition: background .12s; }
+.tg-opt:not([disabled]):hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.tg-opt[disabled] { cursor: default; }
+.tg-opt-ck { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--border-2); display: grid; place-items: center; color: #fff; transition: background .15s, border-color .15s; }
+.tg-opt-ck .ic { width: 12px; height: 12px; stroke-width: 3; }
+.tg-opt.mine .tg-opt-ck { background: var(--accent); border-color: var(--accent); }
+.tg-opt.done .tg-opt-ck { background: var(--success); border-color: var(--success); }
+.tg-opt-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.tg-opt-top { display: flex; justify-content: space-between; gap: 8px; }
+.tg-opt-t { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.tg-opt.done .tg-opt-t { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.tg-opt-n { flex: none; font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tg-opt.done .tg-opt-n { color: var(--success); }
+.tg-opt-bar { display: block; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden; }
+.tg-opt-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width .35s var(--ease); }
+.tg-opt.done .tg-opt-bar i { background: var(--success); }
+.tg-opt-ppl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tg-opt-ppl small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-poll-foot { padding: 6px 6px 0; font-size: 12.5px; color: var(--muted); }
+.tg-ocard-open { display: flex; align-items: center; justify-content: center; gap: 4px; margin: 0 8px; height: 36px; border-radius: 8px; color: var(--accent); font-weight: 600; font-size: 13.5px; }
+.tg-ocard-open:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.tg-ocard-open .ic { width: 16px; height: 16px; }
+
+/* профиль человека */
+.tg-person { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 8px 0 16px; }
+.tg-person .avatar.xl { width: 96px; height: 96px; font-size: 32px; box-shadow: none; }
+.tg-person .tg-on { width: 20px; height: 20px; border-width: 3px; right: 4px; bottom: 4px; }
+.tg-person h3 { font-size: 21px; font-weight: 650; margin-top: 8px; letter-spacing: -.01em; }
+.tg-person p { font-size: 14px; }
+.tg-person-rows { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.tg-person-rows > div { display: flex; align-items: flex-start; gap: 14px; padding: 12px 4px; border-bottom: 1px solid var(--border); }
+.tg-person-rows > div:last-child { border-bottom: 0; }
+.tg-person-rows .ic { width: 20px; height: 20px; color: var(--muted); margin-top: 1px; flex: none; }
+.tg-person-rows span { display: flex; flex-direction: column; min-width: 0; }
+.tg-person-rows b { font-weight: 500; overflow-wrap: anywhere; }
+.tg-person-rows small { font-size: 12.5px; color: var(--muted); }
