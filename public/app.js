@@ -558,8 +558,9 @@ function meCard() {
 }
 /* ---------- меню «три полоски» (телефон) ---------- */
 const MOBILE_NAV = {
-  director: ['work', 'orders', 'chat', 'workers'],
-  deputy: ['work', 'orders', 'chat', 'workers'],
+  // заказы открываются из «Работы», поэтому отдельной кнопки внизу у руководства нет
+  director: ['work', 'chat', 'workers'],
+  deputy: ['work', 'chat', 'workers'],
   worker: ['orders', 'tasks', 'chat', 'cabinet'],
 };
 function drawerHtml(items, item) {
@@ -596,11 +597,14 @@ function setDrawer(open) {
 function viewShell() {
   allowedView();
   const cur = S.view === 'order' ? 'orders' : S.view;
-  const item = ([v, ic, label, count]) => `<button class="nav-item ${cur === v ? 'active' : ''}" data-act="nav" data-v="${v}" ${cur === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`;
+  const itemAt = (on) => ([v, ic, label, count]) => `<button class="nav-item ${on === v ? 'active' : ''}" data-act="nav" data-v="${v}" ${on === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</button>`;
+  const item = itemAt(cur);
+  // внизу на телефоне заказы — часть «Работы»: она и подсвечивается
+  const bottomCur = !MOBILE_NAV[S.role].includes(cur) && cur === 'orders' && MOBILE_NAV[S.role].includes('work') ? 'work' : cur;
   const items = navItems();
   const nav = items.map(item).join('');
   // на телефоне внизу — 4 главных раздела, остальное в меню «три полоски»
-  const bottom = items.filter(([v]) => MOBILE_NAV[S.role].includes(v)).map(item).join('');
+  const bottom = items.filter(([v]) => MOBILE_NAV[S.role].includes(v)).map(itemAt(bottomCur)).join('');
   return `<div class="shell">
     <aside class="sidebar">${brand()}${nav}<div class="me-card">${meCard()}<button class="icon-btn danger" data-act="logout" title="${t('logout')}">${icon('logout')}</button></div></aside>
     <main class="main">
