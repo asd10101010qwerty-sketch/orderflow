@@ -1546,3 +1546,12 @@ img.ld { opacity: 1; }
 @media (max-width: 520px) { .sh-card dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 .grid-4.sh-grid > .field:has(.opt-pick) { grid-column: span 2; }
 @media (max-width: 860px) { .grid-4.sh-grid > .field:has(.opt-pick) { grid-column: 1 / -1; } }
+
+/* текст не выделяется при зажатии и протягивании — как в приложении; в полях ввода выделять можно.
+   Скопировать сообщение можно через меню при зажатии, логин и пароль нового работника — кнопкой «Копировать». */
+html, body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, select, [contenteditable="true"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+img { -webkit-user-drag: none; }
+/* запасной вариант копирования (если буфер обмена недоступен) выделяет эти блоки — им выделение оставляем */
+.aw-creds, #inst-url { -webkit-user-select: text; user-select: text; }
+.aw-creds b { -webkit-user-select: all; user-select: all; }
