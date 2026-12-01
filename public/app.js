@@ -794,7 +794,7 @@ function lookHtml(o) {
   ].filter(Boolean);
   return `<div class="look">
     <div class="look-row"><div class="look-l">${cols.length > 1 ? t('colors') : t('color')}: <b>${cols.length ? esc(o.colorName || autoColorName(cols) || cols.join(', ')) : ''}</b></div><div class="look-v">${color}</div></div>
-    <div class="look-row"><div class="look-l">${t('size')}: <b>${o.size ? t('size_' + o.size) : ''}</b></div><div class="look-v">${o.size ? sizes : `<span class="muted">${t('notSet')}</span>`}</div></div>
+    ${o.size ? `<div class="look-row"><div class="look-l">${t('size')}: <b>${t('size_' + o.size)}</b></div><div class="look-v">${sizes}</div></div>` : ''}
     ${params.length ? `<div class="look-params">${params.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>` : ''}
   </div>`;
 }
@@ -843,7 +843,8 @@ function viewOrder() {
             : emptyState('list', t('noActions'), '')}
         </div>
       </div>
-    </div>`;
+    </div>
+    ${sheetViewHtml(o)}`;
 }
 
 /* ---------- карточка действия ---------- */
@@ -1374,47 +1375,46 @@ const colorDots = (o, max = 6) => {
   if (!list.length) return '';
   return `<span class="color-dots" title="${esc(o.colorName || '')}">${list.slice(0, max).map(hx => `<i style="--sw:${esc(hx)}"></i>`).join('')}${list.length > max ? `<b>+${list.length - max}</b>` : ''}</span>`;
 };
-function sizePick(val) {
-  return `<div class="prio-pick size-pick">${['small', 'medium', 'large'].map(z => `<button type="button" class="${val === z ? 'on' : ''}" data-size="${z}" aria-pressed="${val === z}">${t('size_' + z)}</button>`).join('')}</div>`;
-}
+// форма заказа по бланку «Заказной лист»: разделы 1–10
 function editorBody() {
-  const d = draft;
-  return `<div class="form-sec"><h4>${icon('file')}${t('sec_main')}</h4>
-      ${fieldHtml(t('orderTitle'), '', `id="ed-title" data-f="title" placeholder="${t('orderTitle')}" autofocus`, d.title, { req: true })}
-      <div class="grid-3">
-        ${fieldHtml(t('client'), 'user', 'data-f="client"', d.client)}
-        ${fieldHtml(t('contact'), 'phone', 'data-f="contact" inputmode="tel"', d.contact)}
-        ${fieldHtml(t('address'), 'mapPin', 'data-f="address"', d.address)}
-      </div></div>
-    <div class="form-sec"><h4>${icon('layers')}${t('sec_params')}</h4>
-      <div class="grid-4">
-        ${fieldHtml(t('quantity'), 'hash', 'type="number" min="0" step="any" inputmode="decimal" data-f="quantity"', v0(d.quantity))}
-        ${fieldHtml(t('unit'), '', `data-f="unit" placeholder="${t('unitPh')}"`, d.unit)}
-        ${seesMoney() ? fieldHtml(`${t('price')}, ${t('currency')}`, 'wallet', 'type="number" min="0" step="1" inputmode="numeric" data-f="price"', v0(d.price)) : ''}
-        ${fieldHtml(t('deadline'), 'calendar', 'type="date" data-f="deadline"', d.deadline)}
-      </div>
-      <div class="field"><label>${icon('flag')}${t('priority')}</label>${prioPick(d.priority || 'normal')}</div></div>
-    <div class="form-sec"><h4>${icon('palette')}${t('sec_look')}</h4>
-      <div class="field"><label>${t('colors')}</label><div class="color-pick" id="color-pick">${colorPickHtml(draft.colors)}</div></div>
-      <div class="grid-2">
-        ${fieldHtml(t('colorName'), '', `id="ed-colorName" data-f="colorName" placeholder="${t('colorNamePh')}"`, d.colorName)}
-        <div class="field"><label>${icon('maximize')}${t('size')}</label>${sizePick(d.size)}</div>
-      </div></div>
-    <div class="form-sec"><h4>${icon('note')}${t('sec_desc')}</h4>
-      <div class="grid-2">
-        ${fieldHtml(t('description'), '', 'data-f="description"', d.description, { area: true, rows: 4 })}
-        ${fieldHtml(t('note'), '', 'data-f="note"', d.note, { area: true, rows: 4 })}
-      </div></div>
-    <div class="form-sec"><h4>${icon('image')}${t('sec_photos')}</h4>${uploaderHtml('ed-order', d.photos)}</div>
-    <div class="form-sec"><h4>${icon('list')}${t('sec_actions')}<small>${t('actionsHint')}</small></h4>
+  const d = draft, sh = d.sheet;
+  const opt = (k, opts, kind) => shField([k, kind, opts], sh);
+  const sec1 = `<div class="form-sec sh-sec"><h4><span class="sh-n">1</span>${icon('file')}${t('sh_s1')}</h4>
+      <div class="grid-2 sh-grid">
+        ${fieldHtml(t('sh_f_title'), '', `id="ed-title" data-f="title" placeholder="${t('sh_titlePh')}" autofocus`, d.title, { req: true, cls: 'sh-wide' })}
+        ${fieldHtml(t('sh_f_orderDate'), 'calendar', 'type="date" data-s="orderDate"', sh.orderDate || '')}
+        ${fieldHtml(t('sh_f_deadline'), 'calendar', 'type="date" data-f="deadline"', d.deadline)}
+        ${fieldHtml(t('sh_f_client'), 'user', 'data-f="client"', d.client)}
+        ${fieldHtml(t('sh_f_contactPerson'), 'user', 'data-s="contactPerson" maxlength="200"', sh.contactPerson || '')}
+        ${fieldHtml(t('sh_f_phone'), 'phone', 'data-f="contact" inputmode="tel"', d.contact)}
+        ${fieldHtml(t('sh_f_manager'), 'briefcase', 'data-s="manager" maxlength="200"', sh.manager || '')}
+        ${fieldHtml(t('sh_f_address'), 'mapPin', 'data-f="address"', d.address, { cls: 'sh-wide' })}
+        <div class="grid-2 sh-qty">
+          ${fieldHtml(t('quantity'), 'hash', 'type="number" min="0" step="any" inputmode="decimal" data-f="quantity"', v0(d.quantity))}
+          ${fieldHtml(t('unit'), '', `data-f="unit" placeholder="${t('unitPh')}"`, d.unit)}
+        </div>
+        ${seesMoney() ? fieldHtml(`${t('price')}, ${t('currency')}`, 'wallet', 'type="number" min="0" step="1" inputmode="numeric" data-f="price"', v0(d.price)) : '<div></div>'}
+        ${seesMoney() ? opt('payMethod', ['prepay', 'full', 'installment'], 'one') : ''}
+        ${opt('purpose', ['home', 'office', 'project', 'other'], 'multi')}
+        ${opt('productType', ['sofa', 'armchair', 'chair', 'pouf', 'other'], 'multi')}
+        ${fieldHtml(t('note'), 'note', 'data-f="note"', d.note, { area: true, rows: 2, cls: 'sh-wide' })}
+        <div class="field sh-wide"><label>${icon('camera')}${t('sh_f_photos')}</label>${uploaderHtml('ed-order', d.photos)}</div>
+      </div></div>`;
+  const colors = `<div class="field" style="margin-bottom:12px"><label>${icon('palette')}${t('sh_f_fabColor')}</label><div class="color-pick" id="color-pick">${colorPickHtml(d.colors)}</div></div>`;
+  return sec1 + sheetSectionsHtml(sh, 2, 8, { 5: colors }) +
+    `<div class="form-sec sh-sec"><h4><span class="sh-n">9</span>${icon('list')}${t('sh_s9')}<small>${t('sh_s9Hint')}</small></h4>
       <div class="act-editors" id="act-editors">${actionsEditorHtml()}</div>
-      <button type="button" class="add-action" data-ed="add">${icon('plus')}${t('addAction')}</button></div>`;
+      <button type="button" class="add-action" data-ed="add">${icon('plus')}${t('addAction')}</button></div>` +
+    sheetSectionsHtml(sh, 10, 10);
 }
 function openOrderEditor(orig) {
-  draft = orig ? JSON.parse(JSON.stringify(orig)) : { title: '', client: '', contact: '', address: '', quantity: '', unit: '', price: '', deadline: '', priority: 'normal', color: '', colors: [], colorName: '', size: '', description: '', note: '', photos: [], actions: [] };
+  draft = orig ? JSON.parse(JSON.stringify(orig)) : { title: '', client: '', contact: '', address: '', quantity: '', unit: t('sh_u_pcs'), price: '', deadline: '', priority: 'normal', color: '', colors: [], colorName: '', size: '', description: '', note: '', photos: [], actions: [] };
   draft.colors = orig ? orderColors(orig).slice() : [];
+  draft.sheet = orig && orig.sheet ? draft.sheet : { orderDate: todayYMD() };
   draft.actions.forEach(a => { a._open = false; });
-  if (!orig) draft.actions.push(newAction());
+  // новый заказ сразу проходит по цехам: каркас, поролон, шитьё, обивка, комплектация, ОТК, упаковка
+  if (!orig) SHEET_STAGES.forEach(k => draft.actions.push({ ...newAction(), title: t(k), _open: false, _new: false }));
+  [...(draft.sheet.frameFiles || []), ...(draft.sheet.fabPhotos || [])].forEach(u => seenPhotos.add(u));
   [...draft.photos, ...draft.actions.flatMap(a => a.photos)].forEach(u => seenPhotos.add(u));
 
   const m = openModal({
@@ -1425,7 +1425,8 @@ function openOrderEditor(orig) {
   });
   const root = m.el;
   const rerenderActs = () => { $('#act-editors', root).innerHTML = actionsEditorHtml(); };
-  bindUploaders(root, key => key === 'ed-order' ? draft.photos : draft.actions[Number(key.slice(5))].photos);
+  bindUploaders(root, key => key === 'ed-order' ? draft.photos : key.startsWith('ed-sh-') ? (draft.sheet[key.slice(6)] ||= []) : draft.actions[Number(key.slice(5))].photos);
+  bindSheet(root, draft.sheet);
 
   root.addEventListener('input', e => {
     const el = e.target;
@@ -1443,7 +1444,7 @@ function openOrderEditor(orig) {
   // цвета: нажатие добавляет или убирает; название подставляется само, пока пользователь не вписал своё
   const setColors = (next) => {
     const nameEl = $('#ed-colorName', root);
-    if (!draft.colorName || draft.colorName === autoColorName(draft.colors)) { draft.colorName = autoColorName(next); nameEl.value = draft.colorName; }
+    if (!draft.colorName || draft.colorName === autoColorName(draft.colors)) { draft.colorName = autoColorName(next); if (nameEl) nameEl.value = draft.colorName; }
     draft.colors = next;
     draft.color = next[0] || '';
     $('#color-pick', root).innerHTML = colorPickHtml(next);
@@ -1458,12 +1459,6 @@ function openOrderEditor(orig) {
   root.addEventListener('click', async e => {
     const sw = e.target.closest('[data-color]');
     if (sw) { toggleColor(sw.dataset.color); return; }
-    const sz = e.target.closest('[data-size]');
-    if (sz) {
-      draft.size = draft.size === sz.dataset.size ? '' : sz.dataset.size; // повторное нажатие снимает выбор
-      $$('button', sz.parentElement).forEach(b => { const on = b.dataset.size === draft.size; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-      return;
-    }
     const pr = e.target.closest('[data-prio]');
     if (pr) {
       const p = pr.dataset.prio;

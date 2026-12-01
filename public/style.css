@@ -1520,3 +1520,29 @@ img.ld { opacity: 1; }
   .sk-btns .icon-btn { flex: 1; height: 40px; }
   .sk-note { max-width: 100%; }
 }
+
+/* заказной лист */
+.sh-sec h4 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sh-n { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px; background: var(--text); color: var(--surface); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sh-grid { align-items: start; }
+.sh-grid > .sh-wide { grid-column: 1 / -1; }
+.sh-qty { gap: 12px; }
+.sh-letter { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 4px; margin-left: 2px; border-radius: 4px; border: 1px solid var(--border-2); font-size: 10.5px; font-weight: 700; color: var(--muted); }
+.opt-pick button.on { color: var(--accent); }
+.sh-view { margin-top: 28px; }
+.sh-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.sh-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 14px 16px; min-width: 0; }
+.sh-card h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; margin-bottom: 10px; }
+.sh-card h3 .ic { width: 16px; height: 16px; color: var(--muted); }
+.sh-card dl { display: flex; flex-direction: column; }
+.sh-card dl > div { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--border); }
+.sh-card dl > div:first-child { border-top: 0; }
+.sh-card dt { font-size: 12.5px; color: var(--muted); }
+.sh-card dd { font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; white-space: pre-line; }
+.sh-photos { display: flex; gap: 6px; flex-wrap: wrap; }
+.sh-photos img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; }
+.sh-colors { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13.5px; }
+@media (max-width: 860px) { .sh-cards { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .sh-card dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.grid-4.sh-grid > .field:has(.opt-pick) { grid-column: span 2; }
+@media (max-width: 860px) { .grid-4.sh-grid > .field:has(.opt-pick) { grid-column: 1 / -1; } }
